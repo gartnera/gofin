@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"net/http"
 	"strconv"
 
@@ -24,16 +25,33 @@ func (s *Server) handlePlaybackInfo(w http.ResponseWriter, r *http.Request) {
 		// PlaybackInfo with a new StartTimeTicks and replays the returned
 		// TranscodingUrl. Carry that offset into the URL so the stream resumes
 		// from the seek point rather than restarting at 0.
-		resp.SetMediaSources([]api.MediaSourceInfo{jellyfin.TranscodeSource(it, tokenFromRequest(r), startTimeTicksParam(r))})
+		resp.SetMediaSources([]api.MediaSourceInfo{jellyfin.TranscodeSource(it, tokenFromRequest(r), playbackStartTimeTicks(r))})
 	default:
 		resp.SetMediaSources([]api.MediaSourceInfo{jellyfin.MediaSource(it)})
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// playbackStartTimeTicks resolves the requested seek offset for a PlaybackInfo
+// request. The web client sends it in the PlaybackInfoDto JSON body (POST), so
+// that is preferred; a query param is accepted as a fallback for clients that
+// send it there. Returns 0 when absent or invalid.
+func playbackStartTimeTicks(r *http.Request) int64 {
+	if r.Method == http.MethodPost && r.Body != nil {
+		var dto struct {
+			StartTimeTicks *int64 `json:"StartTimeTicks"`
+		}
+		// The body is otherwise unused by this handler, so consuming it is fine.
+		if err := json.NewDecoder(r.Body).Decode(&dto); err == nil && dto.StartTimeTicks != nil && *dto.StartTimeTicks > 0 {
+			return *dto.StartTimeTicks
+		}
+	}
+	return startTimeTicksParam(r)
+}
+
 // startTimeTicksParam reads the StartTimeTicks query param (Jellyfin 100-ns
-// ticks) the client sends on PlaybackInfo and the transcode stream request,
-// returning 0 when absent or invalid.
+// ticks), used by the transcode stream request (which carries it in the URL)
+// and as a PlaybackInfo fallback. Returns 0 when absent or invalid.
 func startTimeTicksParam(r *http.Request) int64 {
 	q := r.URL.Query()
 	v := q.Get("StartTimeTicks")

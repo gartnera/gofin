@@ -125,16 +125,19 @@ func TestPlaybackInfoDirectPlayWithoutFFmpeg(t *testing.T) {
 
 func TestPlaybackInfoSeekCarriesStartTimeTicks(t *testing.T) {
 	// The web client can't seek a transcode locally; it re-requests PlaybackInfo
-	// with a StartTimeTicks query param on each scrub. That offset must reach the
-	// returned TranscodingUrl or the stream restarts at 0 (the "can't scrub" bug).
+	// with a new StartTimeTicks on each scrub, sent in the PlaybackInfoDto JSON
+	// body (not the query string). That offset must reach the returned
+	// TranscodingUrl or the stream restarts at 0 (the "can't scrub" bug).
 	env := buildMovieEnv(t, eac3Prober{}, "ffmpeg", func(dir string) {
 		writeMedia(t, filepath.Join(dir, "Inception (2010).mkv"), "payload")
 	})
 	client := authedClient(env.srv.URL, env.token)
 	movieID := firstMovie(t, client)
 
+	body := strings.NewReader(`{"StartTimeTicks":50000000,"DeviceProfile":{}}`)
 	req, _ := http.NewRequest(http.MethodPost,
-		env.srv.URL+"/Items/"+movieID+"/PlaybackInfo?StartTimeTicks=50000000&api_key="+env.token, nil)
+		env.srv.URL+"/Items/"+movieID+"/PlaybackInfo?api_key="+env.token, body)
+	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("PlaybackInfo POST: %v", err)
