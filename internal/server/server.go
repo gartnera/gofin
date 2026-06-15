@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gartnera/gofin/ent"
@@ -29,6 +30,18 @@ type Server struct {
 	mux        *http.ServeMux
 	webRoot    string
 	hub        *socketHub
+	// ffmpegBin is the ffmpeg binary used for on-the-fly transcoding. Empty when
+	// transcoding is disabled or ffmpeg isn't available, in which case the server
+	// advertises direct play only.
+	ffmpegBin string
+	// aacEncoder is the chosen AAC encoder, detected lazily from `ffmpeg
+	// -encoders` on first transcode (see aacEncoderName).
+	aacOnce sync.Once
+	aacEnc  string
+	// allowVideoReencode permits re-encoding incompatible video to H.264. When
+	// false, only copy/remux (and audio re-encode) is offered; a video needing a
+	// video re-encode falls back to direct play.
+	allowVideoReencode bool
 
 	quickConnectEnabled bool
 	quickConnect        *quickConnectStore
@@ -58,6 +71,23 @@ func WithQuickConnect(enabled bool) Option {
 	return func(s *Server) { s.quickConnectEnabled = enabled }
 }
 
+// WithFFmpeg enables on-the-fly transcoding using the given ffmpeg binary. When
+// set, items whose codecs/container a browser can't direct-play are advertised
+// with a transcoding MediaSource and served via the transcode handler (video
+// copied or re-encoded to H.264, audio to AAC/MP3). When unset, the server
+// advertises direct play only.
+func WithFFmpeg(bin string) Option {
+	return func(s *Server) { s.ffmpegBin = bin }
+}
+
+// WithVideoReencode controls whether incompatible video may be re-encoded to
+// H.264. When false, the server only offers copy/remux (plus audio re-encode);
+// items whose video codec a browser can't play are left as direct play rather
+// than spending CPU on a live video encode. Enabled by default.
+func WithVideoReencode(allow bool) Option {
+	return func(s *Server) { s.allowVideoReencode = allow }
+}
+
 // WithHub injects the WebSocket hub used by the /socket endpoint. The serve
 // command shares one hub between the scanner's change hook (which broadcasts
 // LibraryChanged) and the HTTP server. When omitted, the server creates its own
@@ -75,6 +105,7 @@ func New(client *ent.Client, serverName string, opts ...Option) *Server {
 		mux:                 http.NewServeMux(),
 		quickConnectEnabled: true,
 		quickConnect:        newQuickConnectStore(),
+		allowVideoReencode:  true,
 	}
 	for _, opt := range opts {
 		opt(s)
@@ -85,9 +116,19 @@ func New(client *ent.Client, serverName string, opts ...Option) *Server {
 	if s.hub == nil {
 		s.hub = NewSocketHub()
 	}
+	if s.transcodeAvailable() {
+		// Warm the AAC-encoder detection (`ffmpeg -encoders`) off the request path
+		// so the first transcode doesn't pay for it. The sync.Once keeps this and
+		// any concurrent first request from probing twice.
+		go s.aacEncoderName()
+	}
 	s.routes()
 	return s
 }
+
+// transcodeAvailable reports whether on-the-fly transcoding is wired up (an
+// ffmpeg binary was provided via WithFFmpeg).
+func (s *Server) transcodeAvailable() bool { return s.ffmpegBin != "" }
 
 // DeriveServerID produces a stable 32-char hex id from the server name. It is
 // exported so the UDP discovery responder advertises the same id this server

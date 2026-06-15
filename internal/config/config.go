@@ -44,15 +44,36 @@ type Watch struct {
 	RescanHours *int `yaml:"rescan_hours"`
 }
 
+// Transcoding configures on-the-fly transcoding for browser playback of media
+// whose codecs/container a browser can't direct-play (E-AC3/AC3/DTS audio, HEVC
+// video, Matroska, ...). It requires an ffmpeg binary; when ffmpeg can't be
+// found the feature is logged as disabled and the server falls back to direct
+// play only.
+type Transcoding struct {
+	// Enabled toggles transcoding. Defaults to true; set false to advertise
+	// direct play only even when ffmpeg is present.
+	Enabled *bool `yaml:"enabled"`
+	// FFmpegPath overrides the ffmpeg binary name/path (default: "ffmpeg",
+	// resolved on PATH).
+	FFmpegPath string `yaml:"ffmpeg_path"`
+	// AllowVideoReencode permits re-encoding the video stream to H.264 when the
+	// source video codec isn't browser-playable (HEVC/VC1/...). Defaults to true.
+	// Set false to only ever copy/remux video (and re-encode audio): items whose
+	// video would need re-encoding are left as direct play instead of burning CPU
+	// on a live video encode.
+	AllowVideoReencode *bool `yaml:"allow_video_reencode"`
+}
+
 // Config is the gofin server configuration loaded from YAML.
 type Config struct {
-	ServerName string    `yaml:"server_name"`
-	Listen     string    `yaml:"listen"`
-	Database   string    `yaml:"database"`
-	WebRoot    string    `yaml:"web_root"`
-	Libraries  []Library `yaml:"libraries"`
-	Metadata   Metadata  `yaml:"metadata"`
-	Watch      Watch     `yaml:"watch"`
+	ServerName string      `yaml:"server_name"`
+	Listen     string      `yaml:"listen"`
+	Database   string      `yaml:"database"`
+	WebRoot    string      `yaml:"web_root"`
+	Libraries  []Library   `yaml:"libraries"`
+	Metadata   Metadata    `yaml:"metadata"`
+	Watch      Watch       `yaml:"watch"`
+	Transcode  Transcoding `yaml:"transcoding"`
 	// QuickConnect toggles Quick Connect login. Enabled by default; set to false
 	// to advertise it as disabled and reject the handshake endpoints.
 	QuickConnect *bool `yaml:"quick_connect"`
@@ -71,6 +92,26 @@ func (c *Config) QuickConnectEnabled() bool {
 // defaulting to true when the config omits the field.
 func (c *Config) DiscoveryEnabled() bool {
 	return c.Discovery == nil || *c.Discovery
+}
+
+// TranscodingEnabled reports whether on-the-fly transcoding is enabled,
+// defaulting to true when the config omits the field.
+func (c *Config) TranscodingEnabled() bool {
+	return c.Transcode.Enabled == nil || *c.Transcode.Enabled
+}
+
+// FFmpegPath returns the ffmpeg binary name/path, defaulting to "ffmpeg".
+func (c *Config) FFmpegPath() string {
+	if c.Transcode.FFmpegPath != "" {
+		return c.Transcode.FFmpegPath
+	}
+	return "ffmpeg"
+}
+
+// VideoReencodeAllowed reports whether video may be re-encoded to H.264,
+// defaulting to true when the config omits the field.
+func (c *Config) VideoReencodeAllowed() bool {
+	return c.Transcode.AllowVideoReencode == nil || *c.Transcode.AllowVideoReencode
 }
 
 // WatchWindowDays returns the leaf-directory recency window in days, defaulting

@@ -1,9 +1,11 @@
 # gofin
 
 A minimal, Jellyfin-API-compatible media server written in Go. It lets existing
-Jellyfin clients connect, authenticate, browse a library, and **direct play**
-video and audio. It is intentionally small: manual indexing, direct play only
-(no transcoding), and a SQLite-backed catalog.
+Jellyfin clients connect, authenticate, browse a library, and play video and
+audio — **direct play** when the client supports the source, with optional
+**on-the-fly transcoding** (via `ffmpeg`) for codecs/containers it can't.
+It is intentionally small: manual indexing, progressive (non-HLS) transcoding,
+and a SQLite-backed catalog.
 
 ## What's supported
 
@@ -22,6 +24,23 @@ unsupported.
 - [x] Movies, TV (Series → Season → Episode) and Music (Artist → Album → Track).
 - [x] **Direct play** of video and audio with HTTP range support (seeking) via
   `http.ServeContent`.
+- [x] **On-the-fly transcoding** for media a client can't play directly when
+  `ffmpeg` is available (E-AC3/AC3/DTS audio, HEVC/VC1 video, Matroska/AVI
+  containers). The direct-play-vs-transcode decision is **per client**: the
+  client's `DeviceProfile` (sent in PlaybackInfo) drives it via its
+  `DirectPlayProfiles` — so an HEVC file direct-plays on a capable app/TV but
+  transcodes for a browser that can't decode it. (Profile `CodecProfiles`
+  conditions — bitrate/level/channel caps — aren't evaluated yet; codec/container
+  compatibility is.) Clients that send no profile fall back to a browser-centric
+  default. The stream is produced progressively: video items become a fragmented
+  MP4 (each stream copied when the client can already play it, else video
+  re-encoded to H.264 / audio to AAC), audio items become MP3.
+  Enabled by default when ffmpeg is on `PATH`; disable with
+  `transcoding.enabled: false` (or set `transcoding.ffmpeg_path`). Set
+  `transcoding.allow_video_reencode: false` for a copy/remux-only mode that never
+  spends CPU on a live video encode — audio-only transcodes and container remuxes
+  still work, but an item whose *video* codec a browser can't play is left as
+  direct play. Seeking is client-driven (`StartTimeTicks`), not HLS — see below.
 - [x] Filename-based metadata for video, embedded-tag metadata for audio,
   including Jellyfin-style TV episode naming (flat shows, anime absolute
   numbering, multi-episode ranges, date-based detection).
@@ -73,8 +92,10 @@ These are either absent or intentionally stubbed (the endpoint exists and
 returns an empty/benign response so stock clients don't error, but there is no
 real implementation behind it):
 
-- [ ] **Transcoding / remuxing** — direct play only; `SupportsTranscoding` is
-  hard-disabled. Clients must support the source codecs/containers.
+- [ ] **HLS / adaptive streaming** — transcoding is progressive (a single MP4/MP3
+  stream), not segmented HLS. Seeking re-requests the stream with a new
+  `StartTimeTicks` rather than fetching `.m3u8` segments; there is no adaptive
+  bitrate. Re-encoded video seeks restart the encode from the seek point.
 - [ ] **External subtitle files** (`.srt`, `.vtt`, `.ass`) — only subtitle
   streams already embedded in the media file are surfaced.
 - [ ] **Remote metadata beyond movies/series** — TMDb enrichment covers movies
