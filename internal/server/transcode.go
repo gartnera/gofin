@@ -9,7 +9,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/gartnera/gofin/ent"
 	"github.com/gartnera/gofin/internal/jellyfin"
+	"github.com/sj14/jellyfin-go/api"
 )
 
 // aacEncoderName returns the AAC encoder to use, detected once from `ffmpeg
@@ -56,7 +58,7 @@ func (s *Server) handleTranscode(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "not playable", http.StatusBadRequest)
 		return
 	}
-	plan := jellyfin.PlanTranscode(it)
+	plan := planFromRequest(r, it)
 
 	contentType := "video/mp4"
 	if plan.IsAudio {
@@ -93,6 +95,27 @@ func (s *Server) handleTranscode(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.Copy(w, stdout)
 	if err := cmd.Wait(); err != nil && r.Context().Err() == nil {
 		log.Printf("transcode %q: %v: %s", it.Path, err, stderr.String())
+	}
+}
+
+// planFromRequest reconstructs the transcode plan from the stream URL's
+// VideoCodec/AudioCodec params (set by TranscodeSource from the client's device
+// profile). "copy" means stream-copy; anything else means re-encode. When the
+// params are absent (e.g. a hand-built URL) it falls back to the browser-centric
+// PlanTranscode so the handler still does something sensible.
+func planFromRequest(r *http.Request, it *ent.MediaItem) jellyfin.TranscodePlan {
+	if jellyfin.MediaTypeFor(it.Kind) == api.MEDIATYPE_AUDIO {
+		return jellyfin.TranscodePlan{IsAudio: true}
+	}
+	q := r.URL.Query()
+	vc, ac := q.Get("VideoCodec"), q.Get("AudioCodec")
+	if vc == "" && ac == "" {
+		return jellyfin.PlanTranscode(it)
+	}
+	return jellyfin.TranscodePlan{
+		Needed:    true,
+		VideoCopy: vc == "copy",
+		AudioCopy: ac == "copy",
 	}
 }
 

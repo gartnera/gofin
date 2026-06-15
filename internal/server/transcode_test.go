@@ -152,6 +152,55 @@ func TestCopyOnlyModeStillTranscodesAudio(t *testing.T) {
 	}
 }
 
+// postPlaybackInfo POSTs a PlaybackInfo request with a raw JSON body (device
+// profile + optional fields) and returns the first media source's flags.
+func postPlaybackInfo(t *testing.T, env *testEnv, itemID, body string) (directPlay, transcoding bool, transcodeURL string) {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodPost,
+		env.srv.URL+"/Items/"+itemID+"/PlaybackInfo?api_key="+env.token, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("PlaybackInfo POST: %v", err)
+	}
+	defer resp.Body.Close()
+	var pb struct {
+		MediaSources []struct {
+			SupportsDirectPlay  bool
+			SupportsTranscoding bool
+			TranscodingUrl      string
+		}
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&pb); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(pb.MediaSources) != 1 {
+		t.Fatalf("media sources = %d, want 1", len(pb.MediaSources))
+	}
+	return pb.MediaSources[0].SupportsDirectPlay, pb.MediaSources[0].SupportsTranscoding, pb.MediaSources[0].TranscodingUrl
+}
+
+func TestPlaybackInfoHonorsDeviceProfile(t *testing.T) {
+	// An HEVC + E-AC3 item, ffmpeg available. The decision must follow the
+	// client's device profile, not a fixed guess.
+	env := buildMovieEnv(t, hevcProber{}, "ffmpeg", func(dir string) {
+		writeMedia(t, filepath.Join(dir, "Movie (2020).mkv"), "payload")
+	})
+	movieID := firstMovie(t, authedClient(env.srv.URL, env.token))
+
+	// A browser that can't decode HEVC/E-AC3 -> transcode.
+	browser := `{"DeviceProfile":{"DirectPlayProfiles":[{"Type":"Video","Container":"mp4,mkv","VideoCodec":"h264,vp9","AudioCodec":"aac,mp3,opus"}]}}`
+	if dp, tc, _ := postPlaybackInfo(t, env, movieID, browser); dp || !tc {
+		t.Errorf("browser profile: directPlay=%v transcoding=%v, want transcode", dp, tc)
+	}
+
+	// A client that can play HEVC + E-AC3 in mkv -> direct play, no transcode.
+	capable := `{"DeviceProfile":{"DirectPlayProfiles":[{"Type":"Video","Container":"mkv","VideoCodec":"h264,hevc","AudioCodec":"aac,ac3,eac3"}]}}`
+	if dp, tc, _ := postPlaybackInfo(t, env, movieID, capable); !dp || tc {
+		t.Errorf("capable profile: directPlay=%v transcoding=%v, want direct play", dp, tc)
+	}
+}
+
 func TestPlaybackInfoDirectPlayWithoutFFmpeg(t *testing.T) {
 	// Same E-AC3 item, but no ffmpeg wired: fall back to direct play (the
 	// pre-transcoding behaviour).

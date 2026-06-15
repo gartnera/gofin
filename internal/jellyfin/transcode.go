@@ -136,15 +136,21 @@ func NeedsTranscode(it *ent.MediaItem) bool {
 // as the stream's start offset: the web client can't seek a transcode locally,
 // so on every scrub it re-requests PlaybackInfo with a new StartTimeTicks and
 // reloads this URL verbatim — the position must therefore live in the URL.
-func TranscodeURL(it *ent.MediaItem, apiKey string, startTimeTicks int64) string {
+func TranscodeURL(it *ent.MediaItem, plan TranscodePlan, apiKey string, startTimeTicks int64) string {
 	base, container := "Videos", "mp4"
-	if MediaTypeFor(it.Kind) == api.MEDIATYPE_AUDIO {
+	if plan.IsAudio {
 		base, container = "Audio", "mp3"
 	}
 	q := url.Values{}
 	q.Set("transcode", "1")
 	q.Set("Container", container)
 	q.Set("Static", "false")
+	if !plan.IsAudio {
+		// Carry the per-stream copy/encode decision (made from the client's device
+		// profile) so the stream handler reproduces it without needing the profile.
+		q.Set("VideoCodec", codecParam(plan.VideoCopy, "h264"))
+		q.Set("AudioCodec", codecParam(plan.AudioCopy, "aac"))
+	}
 	if startTimeTicks > 0 {
 		q.Set("StartTimeTicks", strconv.FormatInt(startTimeTicks, 10))
 	}
@@ -154,20 +160,30 @@ func TranscodeURL(it *ent.MediaItem, apiKey string, startTimeTicks int64) string
 	return fmt.Sprintf("/%s/%s/stream.%s?%s", base, FormatID(it.ID), container, q.Encode())
 }
 
+// codecParam renders a stream's decision for the transcode URL: "copy" when the
+// stream can be stream-copied, else the target encoder codec.
+func codecParam(copy bool, encodeTo string) string {
+	if copy {
+		return "copy"
+	}
+	return encodeTo
+}
+
 // TranscodeSource builds the MediaSourceInfo advertising on-the-fly transcoding
 // for an item that needs it. It starts from the direct-play source so codec
 // metadata is preserved, then flips the direct-play flags and points the client
-// at the transcode URL (progressive http: video as MP4, audio as MP3).
-// startTimeTicks is the playback start offset (0 from the top), carried into the
-// transcode URL so a seek — which re-requests this source — resumes from there.
-func TranscodeSource(it *ent.MediaItem, apiKey string, startTimeTicks int64) api.MediaSourceInfo {
+// at the transcode URL (progressive http: video as MP4, audio as MP3). plan
+// carries the per-stream copy/encode decision; startTimeTicks is the playback
+// start offset (0 from the top), carried into the URL so a seek — which
+// re-requests this source — resumes from there.
+func TranscodeSource(it *ent.MediaItem, plan TranscodePlan, apiKey string, startTimeTicks int64) api.MediaSourceInfo {
 	ms := MediaSource(it)
 	ms.SetSupportsDirectPlay(false)
 	ms.SetSupportsDirectStream(false)
 	ms.SetSupportsTranscoding(true)
-	ms.SetTranscodingUrl(TranscodeURL(it, apiKey, startTimeTicks))
+	ms.SetTranscodingUrl(TranscodeURL(it, plan, apiKey, startTimeTicks))
 	ms.SetTranscodingSubProtocol(api.MEDIASTREAMPROTOCOL_HTTP)
-	if MediaTypeFor(it.Kind) == api.MEDIATYPE_AUDIO {
+	if plan.IsAudio {
 		ms.SetTranscodingContainer("mp3")
 	} else {
 		ms.SetTranscodingContainer("mp4")

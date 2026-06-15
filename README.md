@@ -22,12 +22,17 @@ unsupported.
 - [x] Movies, TV (Series → Season → Episode) and Music (Artist → Album → Track).
 - [x] **Direct play** of video and audio with HTTP range support (seeking) via
   `http.ServeContent`.
-- [x] **On-the-fly transcoding** for browser-incompatible media when `ffmpeg` is
-  available (E-AC3/AC3/DTS audio, HEVC/VC1 video, Matroska/AVI containers).
-  PlaybackInfo advertises a transcoding `MediaSource` for such items and the
-  stream is produced progressively: video items become a fragmented MP4 (video
-  stream-copied when already H.264, else re-encoded to H.264; audio re-encoded to
-  AAC when needed), audio items become MP3. Compatible files still direct-play.
+- [x] **On-the-fly transcoding** for media a client can't play directly when
+  `ffmpeg` is available (E-AC3/AC3/DTS audio, HEVC/VC1 video, Matroska/AVI
+  containers). The direct-play-vs-transcode decision is **per client**: the
+  client's `DeviceProfile` (sent in PlaybackInfo) drives it via its
+  `DirectPlayProfiles` — so an HEVC file direct-plays on a capable app/TV but
+  transcodes for a browser that can't decode it. (Profile `CodecProfiles`
+  conditions — bitrate/level/channel caps — aren't evaluated yet; codec/container
+  compatibility is.) Clients that send no profile fall back to a browser-centric
+  default. The stream is produced progressively: video items become a fragmented
+  MP4 (each stream copied when the client can already play it, else video
+  re-encoded to H.264 / audio to AAC), audio items become MP3.
   Enabled by default when ffmpeg is on `PATH`; disable with
   `transcoding.enabled: false` (or set `transcoding.ffmpeg_path`). Set
   `transcoding.allow_video_reencode: false` for a copy/remux-only mode that never

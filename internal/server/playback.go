@@ -15,61 +15,60 @@ func (s *Server) handlePlaybackInfo(w http.ResponseWriter, r *http.Request) {
 	if it == nil {
 		return
 	}
+	profile, startTicks := parsePlaybackInfoBody(r)
 
 	resp := api.NewPlaybackInfoResponse()
 	resp.SetPlaySessionId(jellyfin.FormatID(it.ID))
-	switch {
-	case !jellyfin.IsPlayable(it.Kind):
+	if !jellyfin.IsPlayable(it.Kind) {
 		resp.SetMediaSources([]api.MediaSourceInfo{})
-	case s.shouldTranscode(it):
-		// The web client can't seek a transcode locally: each scrub re-requests
-		// PlaybackInfo with a new StartTimeTicks and replays the returned
-		// TranscodingUrl. Carry that offset into the URL so the stream resumes
-		// from the seek point rather than restarting at 0.
-		resp.SetMediaSources([]api.MediaSourceInfo{jellyfin.TranscodeSource(it, tokenFromRequest(r), playbackStartTimeTicks(r))})
-	default:
-		resp.SetMediaSources([]api.MediaSourceInfo{jellyfin.MediaSource(it)})
+	} else {
+		resp.SetMediaSources([]api.MediaSourceInfo{s.mediaSourceFor(it, profile, tokenFromRequest(r), startTicks)})
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// shouldTranscode decides whether to offer a transcoding source for a playable
-// item. It requires ffmpeg and an item a browser can't direct-play; when video
-// re-encoding is disabled it additionally declines items whose video would need
-// re-encoding (leaving them as direct play), still allowing copy/remux and
-// audio-only transcodes.
-func (s *Server) shouldTranscode(it *ent.MediaItem) bool {
+// mediaSourceFor decides how to serve a playable item to the requesting client:
+// direct play when the client (per its device profile) can play it as-is or no
+// transcoder is available, otherwise an on-the-fly transcode. The web client
+// can't seek a transcode locally, so it re-requests PlaybackInfo with a new
+// StartTimeTicks per scrub and replays the returned TranscodingUrl — hence the
+// offset is carried into that URL.
+func (s *Server) mediaSourceFor(it *ent.MediaItem, profile *jellyfin.DeviceProfile, token string, startTicks int64) api.MediaSourceInfo {
 	if !s.transcodeAvailable() {
-		return false
+		return jellyfin.MediaSource(it)
 	}
-	plan := jellyfin.PlanTranscode(it)
+	plan := jellyfin.PlanForProfile(it, profile)
 	if !plan.Needed {
-		return false
+		// The client can play it directly (or streams are unknown) — don't transcode.
+		return jellyfin.MediaSource(it)
 	}
-	if s.allowVideoReencode {
-		return true
+	if !s.allowVideoReencode && !plan.IsAudio && !plan.VideoCopy {
+		// Copy-only mode refuses a video re-encode: fall back to direct play.
+		return jellyfin.MediaSource(it)
 	}
-	// Copy-only mode: permit audio items (audio re-encode) and video that can be
-	// stream-copied (remux, possibly with audio re-encode); refuse video that
-	// would require a video re-encode.
-	return plan.IsAudio || plan.VideoCopy
+	return jellyfin.TranscodeSource(it, plan, token, startTicks)
 }
 
-// playbackStartTimeTicks resolves the requested seek offset for a PlaybackInfo
-// request. The web client sends it in the PlaybackInfoDto JSON body (POST), so
-// that is preferred; a query param is accepted as a fallback for clients that
-// send it there. Returns 0 when absent or invalid.
-func playbackStartTimeTicks(r *http.Request) int64 {
-	if r.Method == http.MethodPost && r.Body != nil {
-		var dto struct {
-			StartTimeTicks *int64 `json:"StartTimeTicks"`
-		}
-		// The body is otherwise unused by this handler, so consuming it is fine.
-		if err := json.NewDecoder(r.Body).Decode(&dto); err == nil && dto.StartTimeTicks != nil && *dto.StartTimeTicks > 0 {
-			return *dto.StartTimeTicks
-		}
+// parsePlaybackInfoBody reads the client's device profile and requested seek
+// offset from a PlaybackInfo request. The web client sends both in the
+// PlaybackInfoDto JSON body (POST); StartTimeTicks also falls back to a query
+// param. Either may be nil/0 when absent.
+func parsePlaybackInfoBody(r *http.Request) (*jellyfin.DeviceProfile, int64) {
+	var dto struct {
+		StartTimeTicks *int64                  `json:"StartTimeTicks"`
+		DeviceProfile  *jellyfin.DeviceProfile `json:"DeviceProfile"`
 	}
-	return startTimeTicksParam(r)
+	if r.Method == http.MethodPost && r.Body != nil {
+		// The body is otherwise unused by this handler, so consuming it is fine.
+		_ = json.NewDecoder(r.Body).Decode(&dto)
+	}
+	ticks := int64(0)
+	if dto.StartTimeTicks != nil && *dto.StartTimeTicks > 0 {
+		ticks = *dto.StartTimeTicks
+	} else {
+		ticks = startTimeTicksParam(r)
+	}
+	return dto.DeviceProfile, ticks
 }
 
 // startTimeTicksParam reads the StartTimeTicks query param (Jellyfin 100-ns
