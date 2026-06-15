@@ -156,8 +156,14 @@ func TestPlaybackInfoSeekCarriesStartTimeTicks(t *testing.T) {
 	if len(pb.MediaSources) != 1 || !pb.MediaSources[0].SupportsTranscoding {
 		t.Fatalf("expected a transcoding source, got %+v", pb.MediaSources)
 	}
-	if !strings.Contains(pb.MediaSources[0].TranscodingUrl, "StartTimeTicks=50000000") {
-		t.Errorf("TranscodingUrl %q does not carry the seek position", pb.MediaSources[0].TranscodingUrl)
+	transcodeURL := pb.MediaSources[0].TranscodingUrl
+	if !strings.Contains(transcodeURL, "StartTimeTicks=50000000") {
+		t.Errorf("TranscodingUrl %q does not carry the seek position", transcodeURL)
+	}
+	// The seek stream uses -copyts; the client must be told to read absolute
+	// position (else it double-counts the offset and A/V appears desynced).
+	if !strings.Contains(strings.ToLower(transcodeURL), "copytimestamps=true") {
+		t.Errorf("TranscodingUrl %q missing CopyTimestamps=true", transcodeURL)
 	}
 }
 

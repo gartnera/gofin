@@ -105,6 +105,16 @@ func ffmpegArgs(path string, plan jellyfin.TranscodePlan, startSecs float64, aac
 		args = append(args, "-ss", strconv.FormatFloat(startSecs, 'f', 3, 64))
 	}
 	args = append(args, "-i", path)
+	if startSecs > 0 {
+		// Preserve the source timestamps after an input seek. Without this,
+		// ffmpeg rebases each output stream to zero independently, so a copied
+		// video track (which starts at the keyframe at/before the seek) and a
+		// re-encoded audio track end up on different origins — audible A/V
+		// desync. With -copyts both keep their original (aligned) timestamps;
+		// the client is told via CopyTimestamps=true in the URL to read the
+		// absolute position instead of adding the seek offset itself.
+		args = append(args, "-copyts")
+	}
 
 	if plan.IsAudio {
 		// Audio-only: first audio stream -> MP3.

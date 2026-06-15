@@ -54,6 +54,21 @@ func TestFFmpegArgsSeekUsesInputSeek(t *testing.T) {
 	if args[ss+1] != "12.500" {
 		t.Errorf("seek value = %q, want 12.500", args[ss+1])
 	}
+	// -copyts keeps copied video and re-encoded audio on one origin (A/V sync),
+	// and must come after -i (it's an output-side option).
+	cp := indexOf(args, "-copyts")
+	if cp < 0 || cp < in {
+		t.Errorf("expected -copyts after -i for a seek, got %v", args)
+	}
+}
+
+func TestFFmpegArgsNoSeekOmitsCopyts(t *testing.T) {
+	// From the top there's no offset to preserve; output rebases to 0 and the
+	// client adds no offset, so -copyts must be absent.
+	plan := jellyfin.TranscodePlan{VideoCopy: true, AudioCopy: false}
+	if got := joined(ffmpegArgs("/m/x.mkv", plan, 0, "aac")); strings.Contains(got, "-copyts") {
+		t.Errorf("position 0 should omit -copyts: %s", got)
+	}
 }
 
 func TestFFmpegArgsAudioItemMP3(t *testing.T) {

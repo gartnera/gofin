@@ -147,6 +147,11 @@ func TranscodeURL(it *ent.MediaItem, apiKey string, startTimeTicks int64) string
 	q.Set("Static", "false")
 	if startTimeTicks > 0 {
 		q.Set("StartTimeTicks", strconv.FormatInt(startTimeTicks, 10))
+		// Signal that the stream carries absolute (source) timestamps, so the
+		// web client reads the position from the stream rather than adding the
+		// seek offset on top — matching the server's -copyts seek. The client
+		// matches this case-insensitively on "copytimestamps=true".
+		q.Set("CopyTimestamps", "true")
 	}
 	if apiKey != "" {
 		q.Set("api_key", apiKey)
