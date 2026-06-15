@@ -9,6 +9,13 @@ import (
 )
 
 func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
+	// The transcoding MediaSource points the client at this same route with a
+	// transcode=1 marker; take the ffmpeg path when it's present and enabled.
+	if r.URL.Query().Get("transcode") == "1" && s.transcodeAvailable() {
+		s.handleTranscode(w, r)
+		return
+	}
+
 	it := s.lookupItem(w, r)
 	if it == nil {
 		return

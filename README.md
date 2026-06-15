@@ -22,6 +22,15 @@ unsupported.
 - [x] Movies, TV (Series → Season → Episode) and Music (Artist → Album → Track).
 - [x] **Direct play** of video and audio with HTTP range support (seeking) via
   `http.ServeContent`.
+- [x] **On-the-fly transcoding** for browser-incompatible media when `ffmpeg` is
+  available (E-AC3/AC3/DTS audio, HEVC/VC1 video, Matroska/AVI containers).
+  PlaybackInfo advertises a transcoding `MediaSource` for such items and the
+  stream is produced progressively: video items become a fragmented MP4 (video
+  stream-copied when already H.264, else re-encoded to H.264; audio re-encoded to
+  AAC when needed), audio items become MP3. Compatible files still direct-play.
+  Enabled by default when ffmpeg is on `PATH`; disable with `transcoding: false`
+  (or set `transcoding.ffmpeg_path`). Seeking is client-driven (`StartTimeTicks`),
+  not HLS — see below.
 - [x] Filename-based metadata for video, embedded-tag metadata for audio,
   including Jellyfin-style TV episode naming (flat shows, anime absolute
   numbering, multi-episode ranges, date-based detection).
@@ -73,8 +82,10 @@ These are either absent or intentionally stubbed (the endpoint exists and
 returns an empty/benign response so stock clients don't error, but there is no
 real implementation behind it):
 
-- [ ] **Transcoding / remuxing** — direct play only; `SupportsTranscoding` is
-  hard-disabled. Clients must support the source codecs/containers.
+- [ ] **HLS / adaptive streaming** — transcoding is progressive (a single MP4/MP3
+  stream), not segmented HLS. Seeking re-requests the stream with a new
+  `StartTimeTicks` rather than fetching `.m3u8` segments; there is no adaptive
+  bitrate. Re-encoded video seeks restart the encode from the seek point.
 - [ ] **External subtitle files** (`.srt`, `.vtt`, `.ass`) — only subtitle
   streams already embedded in the media file are surfaced.
 - [ ] **Remote metadata beyond movies/series** — TMDb enrichment covers movies

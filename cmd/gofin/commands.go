@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -128,6 +129,16 @@ func serveCmd(loadCfg cfgLoader, openDB dbOpener) *cobra.Command {
 			}
 			if cfg.WebRoot != "" {
 				opts = append(opts, server.WithWebRoot(cfg.WebRoot))
+			}
+			// On-the-fly transcoding for browser-incompatible codecs/containers.
+			// Requires ffmpeg; a missing binary disables the feature (direct play
+			// only) rather than failing the server.
+			if cfg.TranscodingEnabled() {
+				if bin, err := exec.LookPath(cfg.FFmpegPath()); err == nil {
+					opts = append(opts, server.WithFFmpeg(bin))
+				} else {
+					fmt.Printf("transcoding disabled: ffmpeg not found (%v)\n", err)
+				}
 			}
 			srv := server.New(client, cfg.ServerName, opts...)
 			fmt.Printf("gofin listening on %s\n", cfg.Listen)

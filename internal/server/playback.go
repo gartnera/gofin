@@ -15,10 +15,13 @@ func (s *Server) handlePlaybackInfo(w http.ResponseWriter, r *http.Request) {
 
 	resp := api.NewPlaybackInfoResponse()
 	resp.SetPlaySessionId(jellyfin.FormatID(it.ID))
-	if jellyfin.IsPlayable(it.Kind) {
-		resp.SetMediaSources([]api.MediaSourceInfo{jellyfin.MediaSource(it)})
-	} else {
+	switch {
+	case !jellyfin.IsPlayable(it.Kind):
 		resp.SetMediaSources([]api.MediaSourceInfo{})
+	case s.transcodeAvailable() && jellyfin.NeedsTranscode(it):
+		resp.SetMediaSources([]api.MediaSourceInfo{jellyfin.TranscodeSource(it, tokenFromRequest(r))})
+	default:
+		resp.SetMediaSources([]api.MediaSourceInfo{jellyfin.MediaSource(it)})
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gartnera/gofin/ent"
@@ -29,6 +30,14 @@ type Server struct {
 	mux        *http.ServeMux
 	webRoot    string
 	hub        *socketHub
+	// ffmpegBin is the ffmpeg binary used for on-the-fly transcoding. Empty when
+	// transcoding is disabled or ffmpeg isn't available, in which case the server
+	// advertises direct play only.
+	ffmpegBin string
+	// aacEncoder is the chosen AAC encoder, detected lazily from `ffmpeg
+	// -encoders` on first transcode (see aacEncoderName).
+	aacOnce sync.Once
+	aacEnc  string
 
 	quickConnectEnabled bool
 	quickConnect        *quickConnectStore
@@ -56,6 +65,15 @@ func WithWebRoot(dir string) Option {
 // false. Quick Connect is enabled by default.
 func WithQuickConnect(enabled bool) Option {
 	return func(s *Server) { s.quickConnectEnabled = enabled }
+}
+
+// WithFFmpeg enables on-the-fly transcoding using the given ffmpeg binary. When
+// set, items whose codecs/container a browser can't direct-play are advertised
+// with a transcoding MediaSource and served via the transcode handler (video
+// copied or re-encoded to H.264, audio to AAC/MP3). When unset, the server
+// advertises direct play only.
+func WithFFmpeg(bin string) Option {
+	return func(s *Server) { s.ffmpegBin = bin }
 }
 
 // WithHub injects the WebSocket hub used by the /socket endpoint. The serve
@@ -88,6 +106,10 @@ func New(client *ent.Client, serverName string, opts ...Option) *Server {
 	s.routes()
 	return s
 }
+
+// transcodeAvailable reports whether on-the-fly transcoding is wired up (an
+// ffmpeg binary was provided via WithFFmpeg).
+func (s *Server) transcodeAvailable() bool { return s.ffmpegBin != "" }
 
 // DeriveServerID produces a stable 32-char hex id from the server name. It is
 // exported so the UDP discovery responder advertises the same id this server

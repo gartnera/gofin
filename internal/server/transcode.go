@@ -1,0 +1,167 @@
+package server
+
+import (
+	"bytes"
+	"io"
+	"log"
+	"net/http"
+	"os/exec"
+	"strconv"
+	"strings"
+
+	"github.com/gartnera/gofin/internal/jellyfin"
+)
+
+// aacEncoderName returns the AAC encoder to use, detected once from `ffmpeg
+// -encoders` and cached. It mirrors Jellyfin's quality preference order — Apple
+// AudioToolbox (aac_at, present on macOS) and Fraunhofer FDK (libfdk_aac, custom
+// builds) beat the stock native encoder — falling back to the always-available
+// "aac".
+func (s *Server) aacEncoderName() string {
+	s.aacOnce.Do(func() {
+		s.aacEnc = "aac"
+		out, err := exec.Command(s.ffmpegBin, "-hide_banner", "-encoders").Output()
+		if err != nil {
+			return
+		}
+		for _, enc := range []string{"aac_at", "libfdk_aac"} {
+			// The encoder list prints " A..... <name>  <description>"; match the
+			// token bounded by spaces so "aac" doesn't shadow "aac_at".
+			if bytes.Contains(out, []byte(" "+enc+" ")) {
+				s.aacEnc = enc
+				return
+			}
+		}
+	})
+	return s.aacEnc
+}
+
+// handleTranscode streams an item transcoded/remuxed on the fly into a
+// browser-playable progressive container: video items become a fragmented MP4
+// (video copied when already H.264, else re-encoded to H.264; audio copied when
+// already browser-playable, else AAC), audio items become MP3. It is the
+// fallback advertised via the transcoding MediaSource in PlaybackInfo for files
+// whose codecs/container a browser can't direct-play (E-AC3/AC3/DTS audio, HEVC
+// video, Matroska, ...).
+//
+// The stream is progressive, not HLS: there is no byte-range seeking, but the
+// web client re-requests the URL with a new StartTimeTicks when the user seeks,
+// which we honour with ffmpeg's fast input seek.
+func (s *Server) handleTranscode(w http.ResponseWriter, r *http.Request) {
+	it := s.lookupItem(w, r)
+	if it == nil {
+		return
+	}
+	if !jellyfin.IsPlayable(it.Kind) || it.Path == "" {
+		http.Error(w, "not playable", http.StatusBadRequest)
+		return
+	}
+	plan := jellyfin.PlanTranscode(it)
+
+	contentType := "video/mp4"
+	if plan.IsAudio {
+		contentType = "audio/mpeg"
+	}
+	w.Header().Set("Content-Type", contentType)
+	// Progressive transcode: the length is unknown ahead of time and the stream
+	// is not seekable by byte range.
+	w.Header().Set("Accept-Ranges", "none")
+	if r.Method == http.MethodHead {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+
+	args := ffmpegArgs(it.Path, plan, startSeconds(r), s.aacEncoderName())
+
+	// Bind to the request context so a client disconnect kills ffmpeg.
+	cmd := exec.CommandContext(r.Context(), s.ffmpegBin, args...)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		http.Error(w, "transcode error", http.StatusInternalServerError)
+		return
+	}
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		http.Error(w, "transcode error", http.StatusInternalServerError)
+		return
+	}
+
+	w.WriteHeader(http.StatusOK)
+	// Copy ffmpeg's output to the client. Errors here are usually the client
+	// disconnecting (ServeContent-style), so they are not surfaced as failures.
+	_, _ = io.Copy(w, stdout)
+	if err := cmd.Wait(); err != nil && r.Context().Err() == nil {
+		log.Printf("transcode %q: %v: %s", it.Path, err, stderr.String())
+	}
+}
+
+// ffmpegArgs builds the ffmpeg command line for a transcode plan. startSecs > 0
+// applies a fast input seek (for client-driven seeking on a progressive stream).
+// aacEnc is the AAC encoder to use when audio is re-encoded.
+func ffmpegArgs(path string, plan jellyfin.TranscodePlan, startSecs float64, aacEnc string) []string {
+	args := []string{"-nostdin", "-loglevel", "error"}
+	if startSecs > 0 {
+		args = append(args, "-ss", strconv.FormatFloat(startSecs, 'f', 3, 64))
+	}
+	args = append(args, "-i", path)
+
+	if plan.IsAudio {
+		// Audio-only: first audio stream -> MP3.
+		args = append(args,
+			"-map", "0:a:0",
+			"-c:a", "libmp3lame", "-q:a", "2",
+			"-f", "mp3",
+			"pipe:1",
+		)
+		return args
+	}
+
+	// Video: first video + first audio stream -> fragmented MP4. Subtitle/data
+	// streams are dropped (they'd abort the mux).
+	args = append(args, "-map", "0:v:0", "-map", "0:a:0?")
+	if plan.VideoCopy {
+		args = append(args, "-c:v", "copy")
+	} else {
+		// faststart-friendly H.264; veryfast keeps a single-stream live encode
+		// within real-time on a modern core.
+		args = append(args,
+			"-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+			"-pix_fmt", "yuv420p",
+		)
+	}
+	if plan.AudioCopy {
+		args = append(args, "-c:a", "copy")
+	} else {
+		// Downmix to stereo at 256k (= Jellyfin's 128k/channel for 2ch). Stereo
+		// guarantees the audio is audible in every browser — the point of the
+		// feature — at the cost of surround; channel preservation would need the
+		// client's DeviceProfile, which gofin doesn't parse.
+		args = append(args, "-c:a", aacEnc, "-ac", "2", "-b:a", "256k")
+	}
+	args = append(args,
+		// Fragmented MP4 so the file can be streamed before it is fully written.
+		"-movflags", "+frag_keyframe+empty_moov+default_base_moof",
+		"-f", "mp4",
+		"pipe:1",
+	)
+	return args
+}
+
+// startSeconds returns the seek offset in seconds from the request's
+// StartTimeTicks query param (Jellyfin 100-ns ticks), or 0 if absent/invalid.
+func startSeconds(r *http.Request) float64 {
+	q := r.URL.Query()
+	v := q.Get("StartTimeTicks")
+	if v == "" {
+		v = q.Get("startTimeTicks")
+	}
+	if v == "" {
+		return 0
+	}
+	ticks, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || ticks <= 0 {
+		return 0
+	}
+	return float64(ticks) / 1e7
+}
