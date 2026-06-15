@@ -36,7 +36,7 @@ func (eac3Prober) Probe(context.Context, string) (probe.Result, error) {
 // buildMovieEnv indexes a single movies library (populated by the caller via
 // populate, which receives the movies dir) with the given prober, optionally
 // wiring ffmpeg for transcoding.
-func buildMovieEnv(t *testing.T, prober probe.Prober, ffmpeg string, populate func(dir string)) *testEnv {
+func buildMovieEnv(t *testing.T, prober probe.Prober, ffmpeg string, populate func(dir string), extra ...server.Option) *testEnv {
 	t.Helper()
 	root := t.TempDir()
 	moviesDir := filepath.Join(root, "movies")
@@ -59,6 +59,7 @@ func buildMovieEnv(t *testing.T, prober probe.Prober, ffmpeg string, populate fu
 	if ffmpeg != "" {
 		opts = append(opts, server.WithFFmpeg(ffmpeg))
 	}
+	opts = append(opts, extra...)
 	lib, err := sc.EnsureLibrary(ctx, "Movies", "movies", moviesDir)
 	if err != nil {
 		t.Fatal(err)
@@ -102,6 +103,52 @@ func TestPlaybackInfoAdvertisesTranscoding(t *testing.T) {
 	}
 	if src.GetTranscodingSubProtocol() != jfapi.MEDIASTREAMPROTOCOL_HTTP {
 		t.Errorf("sub-protocol = %v, want http", src.GetTranscodingSubProtocol())
+	}
+}
+
+// hevcProber reports HEVC video with E-AC3 audio: both browser-incompatible, so
+// playing it in a browser needs a video re-encode.
+type hevcProber struct{}
+
+func (hevcProber) Probe(context.Context, string) (probe.Result, error) {
+	return probe.Result{
+		RunTimeTicks: fakeRuntimeTicks,
+		Streams: []probe.Stream{
+			{Index: 0, Type: "Video", Codec: "hevc", Width: 320, Height: 240},
+			{Index: 1, Type: "Audio", Codec: "eac3", Channels: 6},
+		},
+	}, nil
+}
+
+func TestCopyOnlyModeRefusesVideoReencode(t *testing.T) {
+	// With video re-encoding disabled, an HEVC item (which would need a video
+	// re-encode) is left as direct play rather than transcoded...
+	env := buildMovieEnv(t, hevcProber{}, "ffmpeg", func(dir string) {
+		writeMedia(t, filepath.Join(dir, "Big Buck Bunny (2008).mkv"), "payload")
+	}, server.WithVideoReencode(false))
+	client := authedClient(env.srv.URL, env.token)
+	pb, _, err := client.MediaInfoAPI.GetPostedPlaybackInfo(context.Background(), firstMovie(t, client)).Execute()
+	if err != nil {
+		t.Fatalf("PlaybackInfo: %v", err)
+	}
+	if !pb.MediaSources[0].GetSupportsDirectPlay() || pb.MediaSources[0].GetSupportsTranscoding() {
+		t.Errorf("HEVC in copy-only mode should be direct play, got %+v", pb.MediaSources[0])
+	}
+}
+
+func TestCopyOnlyModeStillTranscodesAudio(t *testing.T) {
+	// ...but an H.264+E-AC3 item still transcodes (video copied, audio re-encoded)
+	// even in copy-only mode, since no video re-encode is required.
+	env := buildMovieEnv(t, eac3Prober{}, "ffmpeg", func(dir string) {
+		writeMedia(t, filepath.Join(dir, "Inception (2010).mkv"), "payload")
+	}, server.WithVideoReencode(false))
+	client := authedClient(env.srv.URL, env.token)
+	pb, _, err := client.MediaInfoAPI.GetPostedPlaybackInfo(context.Background(), firstMovie(t, client)).Execute()
+	if err != nil {
+		t.Fatalf("PlaybackInfo: %v", err)
+	}
+	if !pb.MediaSources[0].GetSupportsTranscoding() {
+		t.Error("E-AC3 (video-copy) should still transcode in copy-only mode")
 	}
 }
 

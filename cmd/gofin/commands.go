@@ -135,7 +135,7 @@ func serveCmd(loadCfg cfgLoader, openDB dbOpener) *cobra.Command {
 			// only) rather than failing the server.
 			if cfg.TranscodingEnabled() {
 				if bin, err := exec.LookPath(cfg.FFmpegPath()); err == nil {
-					opts = append(opts, server.WithFFmpeg(bin))
+					opts = append(opts, server.WithFFmpeg(bin), server.WithVideoReencode(cfg.VideoReencodeAllowed()))
 				} else {
 					fmt.Printf("transcoding disabled: ffmpeg not found (%v)\n", err)
 				}

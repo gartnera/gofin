@@ -28,9 +28,12 @@ unsupported.
   stream is produced progressively: video items become a fragmented MP4 (video
   stream-copied when already H.264, else re-encoded to H.264; audio re-encoded to
   AAC when needed), audio items become MP3. Compatible files still direct-play.
-  Enabled by default when ffmpeg is on `PATH`; disable with `transcoding: false`
-  (or set `transcoding.ffmpeg_path`). Seeking is client-driven (`StartTimeTicks`),
-  not HLS — see below.
+  Enabled by default when ffmpeg is on `PATH`; disable with
+  `transcoding.enabled: false` (or set `transcoding.ffmpeg_path`). Set
+  `transcoding.allow_video_reencode: false` for a copy/remux-only mode that never
+  spends CPU on a live video encode — audio-only transcodes and container remuxes
+  still work, but an item whose *video* codec a browser can't play is left as
+  direct play. Seeking is client-driven (`StartTimeTicks`), not HLS — see below.
 - [x] Filename-based metadata for video, embedded-tag metadata for audio,
   including Jellyfin-style TV episode naming (flat shows, anime absolute
   numbering, multi-episode ranges, date-based detection).

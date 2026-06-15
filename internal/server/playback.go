@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/gartnera/gofin/ent"
 	"github.com/gartnera/gofin/internal/jellyfin"
 	"github.com/sj14/jellyfin-go/api"
 )
@@ -20,7 +21,7 @@ func (s *Server) handlePlaybackInfo(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case !jellyfin.IsPlayable(it.Kind):
 		resp.SetMediaSources([]api.MediaSourceInfo{})
-	case s.transcodeAvailable() && jellyfin.NeedsTranscode(it):
+	case s.shouldTranscode(it):
 		// The web client can't seek a transcode locally: each scrub re-requests
 		// PlaybackInfo with a new StartTimeTicks and replays the returned
 		// TranscodingUrl. Carry that offset into the URL so the stream resumes
@@ -30,6 +31,28 @@ func (s *Server) handlePlaybackInfo(w http.ResponseWriter, r *http.Request) {
 		resp.SetMediaSources([]api.MediaSourceInfo{jellyfin.MediaSource(it)})
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// shouldTranscode decides whether to offer a transcoding source for a playable
+// item. It requires ffmpeg and an item a browser can't direct-play; when video
+// re-encoding is disabled it additionally declines items whose video would need
+// re-encoding (leaving them as direct play), still allowing copy/remux and
+// audio-only transcodes.
+func (s *Server) shouldTranscode(it *ent.MediaItem) bool {
+	if !s.transcodeAvailable() {
+		return false
+	}
+	plan := jellyfin.PlanTranscode(it)
+	if !plan.Needed {
+		return false
+	}
+	if s.allowVideoReencode {
+		return true
+	}
+	// Copy-only mode: permit audio items (audio re-encode) and video that can be
+	// stream-copied (remux, possibly with audio re-encode); refuse video that
+	// would require a video re-encode.
+	return plan.IsAudio || plan.VideoCopy
 }
 
 // playbackStartTimeTicks resolves the requested seek offset for a PlaybackInfo

@@ -56,6 +56,12 @@ type Transcoding struct {
 	// FFmpegPath overrides the ffmpeg binary name/path (default: "ffmpeg",
 	// resolved on PATH).
 	FFmpegPath string `yaml:"ffmpeg_path"`
+	// AllowVideoReencode permits re-encoding the video stream to H.264 when the
+	// source video codec isn't browser-playable (HEVC/VC1/...). Defaults to true.
+	// Set false to only ever copy/remux video (and re-encode audio): items whose
+	// video would need re-encoding are left as direct play instead of burning CPU
+	// on a live video encode.
+	AllowVideoReencode *bool `yaml:"allow_video_reencode"`
 }
 
 // Config is the gofin server configuration loaded from YAML.
@@ -100,6 +106,12 @@ func (c *Config) FFmpegPath() string {
 		return c.Transcode.FFmpegPath
 	}
 	return "ffmpeg"
+}
+
+// VideoReencodeAllowed reports whether video may be re-encoded to H.264,
+// defaulting to true when the config omits the field.
+func (c *Config) VideoReencodeAllowed() bool {
+	return c.Transcode.AllowVideoReencode == nil || *c.Transcode.AllowVideoReencode
 }
 
 // WatchWindowDays returns the leaf-directory recency window in days, defaulting

@@ -38,6 +38,10 @@ type Server struct {
 	// -encoders` on first transcode (see aacEncoderName).
 	aacOnce sync.Once
 	aacEnc  string
+	// allowVideoReencode permits re-encoding incompatible video to H.264. When
+	// false, only copy/remux (and audio re-encode) is offered; a video needing a
+	// video re-encode falls back to direct play.
+	allowVideoReencode bool
 
 	quickConnectEnabled bool
 	quickConnect        *quickConnectStore
@@ -76,6 +80,14 @@ func WithFFmpeg(bin string) Option {
 	return func(s *Server) { s.ffmpegBin = bin }
 }
 
+// WithVideoReencode controls whether incompatible video may be re-encoded to
+// H.264. When false, the server only offers copy/remux (plus audio re-encode);
+// items whose video codec a browser can't play are left as direct play rather
+// than spending CPU on a live video encode. Enabled by default.
+func WithVideoReencode(allow bool) Option {
+	return func(s *Server) { s.allowVideoReencode = allow }
+}
+
 // WithHub injects the WebSocket hub used by the /socket endpoint. The serve
 // command shares one hub between the scanner's change hook (which broadcasts
 // LibraryChanged) and the HTTP server. When omitted, the server creates its own
@@ -93,6 +105,7 @@ func New(client *ent.Client, serverName string, opts ...Option) *Server {
 		mux:                 http.NewServeMux(),
 		quickConnectEnabled: true,
 		quickConnect:        newQuickConnectStore(),
+		allowVideoReencode:  true,
 	}
 	for _, opt := range opts {
 		opt(s)
