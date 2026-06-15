@@ -95,6 +95,14 @@ func TestMapItemWithStreamsAndUserData(t *testing.T) {
 	if src[0].MediaStreams[0].GetCodec() != "h264" {
 		t.Errorf("video codec = %q, want h264", src[0].MediaStreams[0].GetCodec())
 	}
+	// DisplayTitle must be populated so the web client doesn't render the
+	// audio/subtitle track selectors as "undefined".
+	if got := src[0].MediaStreams[0].GetDisplayTitle(); got != "720p - H.264" {
+		t.Errorf("video DisplayTitle = %q, want %q", got, "720p - H.264")
+	}
+	if got := src[0].MediaStreams[1].GetDisplayTitle(); got != "AAC - Stereo" {
+		t.Errorf("audio DisplayTitle = %q, want %q", got, "AAC - Stereo")
+	}
 	ud := dto.GetUserData()
 	if ud.GetPlaybackPositionTicks() != 500 || ud.GetPlayCount() != 2 {
 		t.Errorf("unexpected UserData: %+v", ud)

@@ -1,6 +1,9 @@
 package jellyfin
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/gartnera/gofin/ent"
 	"github.com/gartnera/gofin/ent/mediaitem"
 	"github.com/gartnera/gofin/internal/nfo"
@@ -309,6 +312,9 @@ func mapStreams(streams []probe.Stream) []api.MediaStream {
 		}
 		if s.Channels > 0 {
 			ms.SetChannels(s.Channels)
+			if layout := channelLayout(s.Channels); layout != "" {
+				ms.SetChannelLayout(layout)
+			}
 		}
 		if s.SampleRate > 0 {
 			ms.SetSampleRate(s.SampleRate)
@@ -320,9 +326,160 @@ func mapStreams(streams []probe.Stream) []api.MediaStream {
 			ms.SetLanguage(s.Language)
 		}
 		ms.SetIsDefault(s.IsDefault)
+		if title := streamDisplayTitle(s); title != "" {
+			ms.SetDisplayTitle(title)
+		}
 		out = append(out, *ms)
 	}
 	return out
+}
+
+// streamDisplayTitle builds a human-readable label for a stream, mirroring
+// Jellyfin's MediaStream.GetDisplayTitle: a " - " joined list of the stream's
+// salient attributes. Without it the web client renders track selectors as
+// "undefined".
+func streamDisplayTitle(s probe.Stream) string {
+	var parts []string
+	switch s.Type {
+	case "Audio":
+		if lang := languageDisplayName(s.Language); lang != "" {
+			parts = append(parts, lang)
+		}
+		if codec := codecDisplayName(s.Codec); codec != "" {
+			parts = append(parts, codec)
+		}
+		if layout := channelLayout(s.Channels); layout != "" {
+			parts = append(parts, layout)
+		}
+	case "Subtitle":
+		if lang := languageDisplayName(s.Language); lang != "" {
+			parts = append(parts, lang)
+		}
+		if codec := codecDisplayName(s.Codec); codec != "" {
+			parts = append(parts, codec)
+		}
+		if s.IsDefault {
+			parts = append(parts, "Default")
+		}
+	case "Video":
+		if res := videoResolution(s.Height); res != "" {
+			parts = append(parts, res)
+		}
+		if codec := codecDisplayName(s.Codec); codec != "" {
+			parts = append(parts, codec)
+		}
+	}
+	return strings.Join(parts, " - ")
+}
+
+// channelLayout maps a channel count to its common layout label.
+func channelLayout(channels int32) string {
+	switch channels {
+	case 0:
+		return ""
+	case 1:
+		return "Mono"
+	case 2:
+		return "Stereo"
+	case 6:
+		return "5.1"
+	case 8:
+		return "7.1"
+	default:
+		return fmt.Sprintf("%d ch", channels)
+	}
+}
+
+// videoResolution maps a pixel height to its common shorthand (e.g. 1080p).
+func videoResolution(height int32) string {
+	switch {
+	case height <= 0:
+		return ""
+	case height >= 2160:
+		return "4K"
+	case height >= 1440:
+		return "1440p"
+	case height >= 1080:
+		return "1080p"
+	case height >= 720:
+		return "720p"
+	case height >= 480:
+		return "480p"
+	default:
+		return fmt.Sprintf("%dp", height)
+	}
+}
+
+// codecDisplayNames maps ffprobe codec names to friendly labels. Unmapped
+// codecs fall back to an upper-cased name.
+var codecDisplayNames = map[string]string{
+	"aac":               "AAC",
+	"ac3":               "Dolby Digital",
+	"eac3":              "Dolby Digital+",
+	"truehd":            "Dolby TrueHD",
+	"dts":               "DTS",
+	"flac":              "FLAC",
+	"mp3":               "MP3",
+	"opus":              "Opus",
+	"vorbis":            "Vorbis",
+	"pcm_s16le":         "PCM",
+	"h264":              "H.264",
+	"hevc":              "HEVC",
+	"mpeg4":             "MPEG-4",
+	"vp9":               "VP9",
+	"av1":               "AV1",
+	"subrip":            "SRT",
+	"srt":               "SRT",
+	"ass":               "ASS",
+	"hdmv_pgs_subtitle": "PGS",
+}
+
+func codecDisplayName(codec string) string {
+	if codec == "" {
+		return ""
+	}
+	if name, ok := codecDisplayNames[codec]; ok {
+		return name
+	}
+	return strings.ToUpper(codec)
+}
+
+// languageDisplayName maps an ISO-639 language code to its English name.
+// "und" (undetermined) and unmapped codes outside the common set fall back to
+// the upper-cased code; an empty code yields "".
+var languageDisplayNames = map[string]string{
+	"eng": "English",
+	"spa": "Spanish",
+	"fre": "French",
+	"fra": "French",
+	"ger": "German",
+	"deu": "German",
+	"ita": "Italian",
+	"por": "Portuguese",
+	"rus": "Russian",
+	"jpn": "Japanese",
+	"kor": "Korean",
+	"chi": "Chinese",
+	"zho": "Chinese",
+	"dut": "Dutch",
+	"nld": "Dutch",
+	"pol": "Polish",
+	"swe": "Swedish",
+	"nor": "Norwegian",
+	"dan": "Danish",
+	"fin": "Finnish",
+	"ara": "Arabic",
+	"hin": "Hindi",
+}
+
+func languageDisplayName(lang string) string {
+	if lang == "" || lang == "und" {
+		return ""
+	}
+	if name, ok := languageDisplayNames[lang]; ok {
+		return name
+	}
+	return strings.ToUpper(lang)
 }
 
 // MediaSource builds the single direct-play MediaSourceInfo for a playable item.
