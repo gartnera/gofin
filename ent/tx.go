@@ -14,6 +14,8 @@ type Tx struct {
 	config
 	// AccessToken is the client for interacting with the AccessToken builders.
 	AccessToken *AccessTokenClient
+	// FilesystemName is the client for interacting with the FilesystemName builders.
+	FilesystemName *FilesystemNameClient
 	// Library is the client for interacting with the Library builders.
 	Library *LibraryClient
 	// MediaItem is the client for interacting with the MediaItem builders.
@@ -156,6 +158,7 @@ func (tx *Tx) Client() *Client {
 
 func (tx *Tx) init() {
 	tx.AccessToken = NewAccessTokenClient(tx.config)
+	tx.FilesystemName = NewFilesystemNameClient(tx.config)
 	tx.Library = NewLibraryClient(tx.config)
 	tx.MediaItem = NewMediaItemClient(tx.config)
 	tx.MetadataCache = NewMetadataCacheClient(tx.config)

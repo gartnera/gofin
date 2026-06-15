@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gartnera/gofin/ent"
+	"github.com/gartnera/gofin/ent/filesystemname"
 	"github.com/gartnera/gofin/ent/library"
 	"github.com/gartnera/gofin/ent/mediaitem"
 	"github.com/gartnera/gofin/internal/metadata"
@@ -94,36 +95,71 @@ type folderKey struct {
 //   - probeCache holds the probe results for the chunk of files currently being
 //     indexed, populated concurrently by prefetchProbes (ffprobe is the dominant
 //     cost of a real-media scan, ~40ms/file serially). Bounded to one chunk.
+//   - aliasExists records which (folder, name) FilesystemName rows already exist
+//     in the DB, so a folder matched via a legacy display-name fallback gets its
+//     alias backfilled exactly once rather than on every child file.
 type scanCache struct {
-	folders    map[folderKey]*ent.MediaItem
-	byPath     map[string]*ent.MediaItem
-	probeCache map[string]probe.Result
+	folders     map[folderKey]*ent.MediaItem
+	aliasExists map[aliasKey]bool
+	byPath      map[string]*ent.MediaItem
+	probeCache  map[string]probe.Result
 }
 
-func folderKeyOf(f *ent.MediaItem) folderKey {
-	k := folderKey{kind: f.Kind, name: f.Name}
+// aliasKey identifies a single FilesystemName row by its owning folder and
+// (already-normalized) name.
+type aliasKey struct {
+	owner uuid.UUID
+	name  string
+}
+
+// registerFolder indexes a folder in the cache under every name it can be
+// matched by. A folder that already carries FilesystemName rows is matched
+// solely by those normalized aliases — never by its display name, which remote
+// enrichment may have rewritten to an official title. A legacy folder predating
+// the alias table (no rows) falls back to its folded display name so it stays
+// findable until findOrCreateFolder backfills an alias on the next match.
+func (c *scanCache) registerFolder(f *ent.MediaItem) {
+	var parent uuid.UUID
 	if f.Edges.Parent != nil {
-		k.parent = f.Edges.Parent.ID
+		parent = f.Edges.Parent.ID
 	}
-	return k
+	if len(f.Edges.FilesystemNames) == 0 {
+		c.folders[folderKey{kind: f.Kind, name: folderNameKey(f.Name), parent: parent}] = f
+		return
+	}
+	for _, a := range f.Edges.FilesystemNames {
+		c.folders[folderKey{kind: f.Kind, name: a.Name, parent: parent}] = f
+		c.aliasExists[aliasKey{owner: f.ID, name: a.Name}] = true
+	}
+}
+
+// folderNameKey canonicalises a folder name for matching so that the same show
+// indexed under inconsistent casing (e.g. "Lioness" from one file and "lioness"
+// from another) resolves to a single Series/Season/Artist/Album row rather than
+// duplicating. The display Name keeps its original casing; only the lookup key
+// is folded.
+func folderNameKey(name string) string {
+	return strings.ToLower(strings.TrimSpace(name))
 }
 
 // loadFolders snapshots a library's folder rows (the bounded set) keyed by
 // (kind, name, parent). Playable rows are loaded lazily, per directory, in walk.
 func (s *Scanner) loadFolders(ctx context.Context, lib *ent.Library) (*scanCache, error) {
 	c := &scanCache{
-		folders: map[folderKey]*ent.MediaItem{},
-		byPath:  map[string]*ent.MediaItem{},
+		folders:     map[folderKey]*ent.MediaItem{},
+		aliasExists: map[aliasKey]bool{},
+		byPath:      map[string]*ent.MediaItem{},
 	}
 	folders, err := s.client.MediaItem.Query().
 		Where(mediaitem.HasLibraryWith(library.ID(lib.ID)), mediaitem.PathEQ("")).
 		WithParent().
+		WithFilesystemNames().
 		All(ctx)
 	if err != nil {
 		return nil, err
 	}
 	for _, f := range folders {
-		c.folders[folderKeyOf(f)] = f
+		c.registerFolder(f)
 	}
 	return c, nil
 }
@@ -505,7 +541,7 @@ func (s *Scanner) walk(ctx context.Context, lib *ent.Library, dir string, exts m
 	for _, e := range entries {
 		full := filepath.Join(dir, e.Name())
 		if e.IsDir() {
-			if ignored(matchers, full, true) {
+			if isDefaultIgnoredDir(e.Name()) || ignored(matchers, full, true) {
 				continue
 			}
 			subdirs = append(subdirs, full)
@@ -514,7 +550,7 @@ func (s *Scanner) walk(ctx context.Context, lib *ent.Library, dir string, exts m
 		if !exts[strings.ToLower(filepath.Ext(full))] {
 			continue
 		}
-		if ignored(matchers, full, false) {
+		if isSampleFile(e.Name()) || ignored(matchers, full, false) {
 			continue
 		}
 		info, err := e.Info()
@@ -589,12 +625,17 @@ func (s *Scanner) isIgnored(lib *ent.Library, path string) bool {
 		if i == len(parts)-1 {
 			break
 		}
+		// A default-ignored ancestor directory (Sample/, Extras/, …) excludes
+		// everything beneath it.
+		if isDefaultIgnoredDir(parts[i]) {
+			return true
+		}
 		dir = filepath.Join(dir, parts[i])
 		if ignored(matchers, dir, true) {
 			return true
 		}
 	}
-	return ignored(matchers, path, false)
+	return isSampleFile(filepath.Base(path)) || ignored(matchers, path, false)
 }
 
 // containerOf returns the lowercase extension without the leading dot.
@@ -602,10 +643,15 @@ func containerOf(path string) string {
 	return strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), ".")
 }
 
-// findOrCreateFolder looks up a folder-like item by (kind, name) within a
-// library and optional parent, creating it if absent.
+// findOrCreateFolder looks up a folder-like item within a library and optional
+// parent by its normalized filesystem name, creating it if absent. Matching is
+// on the FilesystemName aliases — decoupled from the display name so a folder
+// whose name remote enrichment rewrote to an official title still resolves to
+// the same row on rescan. A folder matched via the legacy display-name fallback
+// (predating the alias table) has its alias backfilled.
 func (s *Scanner) findOrCreateFolder(ctx context.Context, lib *ent.Library, kind mediaitem.Kind, name string, parentID *uuid.UUID) (*ent.MediaItem, error) {
-	key := folderKey{kind: kind, name: name}
+	folded := folderNameKey(name)
+	key := folderKey{kind: kind, name: folded}
 	if parentID != nil {
 		key.parent = *parentID
 	}
@@ -615,27 +661,15 @@ func (s *Scanner) findOrCreateFolder(ctx context.Context, lib *ent.Library, kind
 		// created so far this scan, so a hit is authoritative and a miss means
 		// the folder genuinely doesn't exist — skip the redundant lookup.
 		if f, ok := s.cache.folders[key]; ok {
+			if err := s.ensureCachedAlias(ctx, f, folded); err != nil {
+				return nil, err
+			}
 			return f, nil
 		}
-	} else {
-		q := s.client.MediaItem.Query().
-			Where(
-				mediaitem.KindEQ(kind),
-				mediaitem.NameEQ(name),
-				mediaitem.HasLibraryWith(library.ID(lib.ID)),
-			)
-		if parentID == nil {
-			q = q.Where(mediaitem.Not(mediaitem.HasParent()))
-		} else {
-			q = q.Where(mediaitem.HasParentWith(mediaitem.ID(*parentID)))
-		}
-		existing, err := q.Only(ctx)
-		if err == nil {
-			return existing, nil
-		}
-		if !ent.IsNotFound(err) {
-			return nil, err
-		}
+	} else if f, err := s.lookupFolder(ctx, lib, kind, name, folded, parentID); err != nil {
+		return nil, err
+	} else if f != nil {
+		return f, nil
 	}
 
 	create := s.client.MediaItem.Create().
@@ -650,10 +684,69 @@ func (s *Scanner) findOrCreateFolder(ctx context.Context, lib *ent.Library, kind
 	if err != nil {
 		return nil, err
 	}
+	if err := s.client.FilesystemName.Create().SetName(folded).SetOwner(item).Exec(ctx); err != nil {
+		return nil, err
+	}
 	if s.cache != nil {
 		s.cache.folders[key] = item
+		s.cache.aliasExists[aliasKey{owner: item.ID, name: folded}] = true
 	}
 	return item, nil
+}
+
+// lookupFolder resolves an existing folder on the uncached (single-file /
+// watcher) path. It first does the direct, indexed alias lookup; failing that it
+// falls back to the display name for a legacy folder that predates the alias
+// table, backfilling an alias so subsequent lookups hit the fast path.
+func (s *Scanner) lookupFolder(ctx context.Context, lib *ent.Library, kind mediaitem.Kind, name, folded string, parentID *uuid.UUID) (*ent.MediaItem, error) {
+	scope := func(q *ent.MediaItemQuery) *ent.MediaItemQuery {
+		q = q.Where(mediaitem.KindEQ(kind), mediaitem.HasLibraryWith(library.ID(lib.ID)))
+		if parentID == nil {
+			return q.Where(mediaitem.Not(mediaitem.HasParent()))
+		}
+		return q.Where(mediaitem.HasParentWith(mediaitem.ID(*parentID)))
+	}
+
+	existing, err := scope(s.client.MediaItem.Query()).
+		Where(mediaitem.HasFilesystemNamesWith(filesystemname.NameEQ(folded))).
+		Only(ctx)
+	if err == nil {
+		return existing, nil
+	}
+	if !ent.IsNotFound(err) {
+		return nil, err
+	}
+
+	// Legacy fallback: a folder created before the alias table has no
+	// FilesystemName rows, so match it by display name and backfill.
+	legacy, err := scope(s.client.MediaItem.Query()).
+		Where(mediaitem.NameEqualFold(name), mediaitem.Not(mediaitem.HasFilesystemNames())).
+		First(ctx)
+	if ent.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := s.client.FilesystemName.Create().SetName(folded).SetOwner(legacy).Exec(ctx); err != nil {
+		return nil, err
+	}
+	return legacy, nil
+}
+
+// ensureCachedAlias backfills a FilesystemName row for a folder matched through
+// the cache's legacy display-name fallback, recording it so the insert happens
+// at most once per scan rather than on every child file.
+func (s *Scanner) ensureCachedAlias(ctx context.Context, f *ent.MediaItem, folded string) error {
+	ak := aliasKey{owner: f.ID, name: folded}
+	if s.cache.aliasExists[ak] {
+		return nil
+	}
+	if err := s.client.FilesystemName.Create().SetName(folded).SetOwner(f).Exec(ctx); err != nil {
+		return err
+	}
+	s.cache.aliasExists[ak] = true
+	return nil
 }
 
 // existingByPath returns the indexed item for a file path, or (nil, nil) if the
@@ -769,7 +862,12 @@ func (s *Scanner) prune(ctx context.Context, lib *ent.Library) error {
 		return err
 	}
 	for _, it := range playable {
-		if _, statErr := os.Stat(it.Path); os.IsNotExist(statErr) {
+		// Drop a row whose file vanished, or whose file is still present but has
+		// since become excluded — a newly-added .ignore, or (after an upgrade) a
+		// sample/extras file an older scan had indexed. Without the latter, a
+		// rescan can't heal entries the current ignore rules would never create.
+		_, statErr := os.Stat(it.Path)
+		if os.IsNotExist(statErr) || s.isIgnored(lib, it.Path) {
 			if err := s.client.MediaItem.DeleteOne(it).Exec(ctx); err != nil {
 				return err
 			}

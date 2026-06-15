@@ -12,6 +12,7 @@ import (
 	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/sqlgraph"
 	"entgo.io/ent/schema/field"
+	"github.com/gartnera/gofin/ent/filesystemname"
 	"github.com/gartnera/gofin/ent/library"
 	"github.com/gartnera/gofin/ent/mediaitem"
 	"github.com/gartnera/gofin/ent/playstate"
@@ -22,15 +23,16 @@ import (
 // MediaItemQuery is the builder for querying MediaItem entities.
 type MediaItemQuery struct {
 	config
-	ctx            *QueryContext
-	order          []mediaitem.OrderOption
-	inters         []Interceptor
-	predicates     []predicate.MediaItem
-	withLibrary    *LibraryQuery
-	withParent     *MediaItemQuery
-	withChildren   *MediaItemQuery
-	withPlaystates *PlayStateQuery
-	withFKs        bool
+	ctx                 *QueryContext
+	order               []mediaitem.OrderOption
+	inters              []Interceptor
+	predicates          []predicate.MediaItem
+	withLibrary         *LibraryQuery
+	withParent          *MediaItemQuery
+	withChildren        *MediaItemQuery
+	withPlaystates      *PlayStateQuery
+	withFilesystemNames *FilesystemNameQuery
+	withFKs             bool
 	// intermediate query (i.e. traversal path).
 	sql  *sql.Selector
 	path func(context.Context) (*sql.Selector, error)
@@ -148,6 +150,28 @@ func (_q *MediaItemQuery) QueryPlaystates() *PlayStateQuery {
 			sqlgraph.From(mediaitem.Table, mediaitem.FieldID, selector),
 			sqlgraph.To(playstate.Table, playstate.FieldID),
 			sqlgraph.Edge(sqlgraph.O2M, false, mediaitem.PlaystatesTable, mediaitem.PlaystatesColumn),
+		)
+		fromU = sqlgraph.SetNeighbors(_q.driver.Dialect(), step)
+		return fromU, nil
+	}
+	return query
+}
+
+// QueryFilesystemNames chains the current query on the "filesystem_names" edge.
+func (_q *MediaItemQuery) QueryFilesystemNames() *FilesystemNameQuery {
+	query := (&FilesystemNameClient{config: _q.config}).Query()
+	query.path = func(ctx context.Context) (fromU *sql.Selector, err error) {
+		if err := _q.prepareQuery(ctx); err != nil {
+			return nil, err
+		}
+		selector := _q.sqlQuery(ctx)
+		if err := selector.Err(); err != nil {
+			return nil, err
+		}
+		step := sqlgraph.NewStep(
+			sqlgraph.From(mediaitem.Table, mediaitem.FieldID, selector),
+			sqlgraph.To(filesystemname.Table, filesystemname.FieldID),
+			sqlgraph.Edge(sqlgraph.O2M, false, mediaitem.FilesystemNamesTable, mediaitem.FilesystemNamesColumn),
 		)
 		fromU = sqlgraph.SetNeighbors(_q.driver.Dialect(), step)
 		return fromU, nil
@@ -342,15 +366,16 @@ func (_q *MediaItemQuery) Clone() *MediaItemQuery {
 		return nil
 	}
 	return &MediaItemQuery{
-		config:         _q.config,
-		ctx:            _q.ctx.Clone(),
-		order:          append([]mediaitem.OrderOption{}, _q.order...),
-		inters:         append([]Interceptor{}, _q.inters...),
-		predicates:     append([]predicate.MediaItem{}, _q.predicates...),
-		withLibrary:    _q.withLibrary.Clone(),
-		withParent:     _q.withParent.Clone(),
-		withChildren:   _q.withChildren.Clone(),
-		withPlaystates: _q.withPlaystates.Clone(),
+		config:              _q.config,
+		ctx:                 _q.ctx.Clone(),
+		order:               append([]mediaitem.OrderOption{}, _q.order...),
+		inters:              append([]Interceptor{}, _q.inters...),
+		predicates:          append([]predicate.MediaItem{}, _q.predicates...),
+		withLibrary:         _q.withLibrary.Clone(),
+		withParent:          _q.withParent.Clone(),
+		withChildren:        _q.withChildren.Clone(),
+		withPlaystates:      _q.withPlaystates.Clone(),
+		withFilesystemNames: _q.withFilesystemNames.Clone(),
 		// clone intermediate query.
 		sql:  _q.sql.Clone(),
 		path: _q.path,
@@ -398,6 +423,17 @@ func (_q *MediaItemQuery) WithPlaystates(opts ...func(*PlayStateQuery)) *MediaIt
 		opt(query)
 	}
 	_q.withPlaystates = query
+	return _q
+}
+
+// WithFilesystemNames tells the query-builder to eager-load the nodes that are connected to
+// the "filesystem_names" edge. The optional arguments are used to configure the query builder of the edge.
+func (_q *MediaItemQuery) WithFilesystemNames(opts ...func(*FilesystemNameQuery)) *MediaItemQuery {
+	query := (&FilesystemNameClient{config: _q.config}).Query()
+	for _, opt := range opts {
+		opt(query)
+	}
+	_q.withFilesystemNames = query
 	return _q
 }
 
@@ -480,11 +516,12 @@ func (_q *MediaItemQuery) sqlAll(ctx context.Context, hooks ...queryHook) ([]*Me
 		nodes       = []*MediaItem{}
 		withFKs     = _q.withFKs
 		_spec       = _q.querySpec()
-		loadedTypes = [4]bool{
+		loadedTypes = [5]bool{
 			_q.withLibrary != nil,
 			_q.withParent != nil,
 			_q.withChildren != nil,
 			_q.withPlaystates != nil,
+			_q.withFilesystemNames != nil,
 		}
 	)
 	if _q.withLibrary != nil || _q.withParent != nil {
@@ -534,6 +571,13 @@ func (_q *MediaItemQuery) sqlAll(ctx context.Context, hooks ...queryHook) ([]*Me
 		if err := _q.loadPlaystates(ctx, query, nodes,
 			func(n *MediaItem) { n.Edges.Playstates = []*PlayState{} },
 			func(n *MediaItem, e *PlayState) { n.Edges.Playstates = append(n.Edges.Playstates, e) }); err != nil {
+			return nil, err
+		}
+	}
+	if query := _q.withFilesystemNames; query != nil {
+		if err := _q.loadFilesystemNames(ctx, query, nodes,
+			func(n *MediaItem) { n.Edges.FilesystemNames = []*FilesystemName{} },
+			func(n *MediaItem, e *FilesystemName) { n.Edges.FilesystemNames = append(n.Edges.FilesystemNames, e) }); err != nil {
 			return nil, err
 		}
 	}
@@ -661,6 +705,37 @@ func (_q *MediaItemQuery) loadPlaystates(ctx context.Context, query *PlayStateQu
 		node, ok := nodeids[*fk]
 		if !ok {
 			return fmt.Errorf(`unexpected referenced foreign-key "media_item_playstates" returned %v for node %v`, *fk, n.ID)
+		}
+		assign(node, n)
+	}
+	return nil
+}
+func (_q *MediaItemQuery) loadFilesystemNames(ctx context.Context, query *FilesystemNameQuery, nodes []*MediaItem, init func(*MediaItem), assign func(*MediaItem, *FilesystemName)) error {
+	fks := make([]driver.Value, 0, len(nodes))
+	nodeids := make(map[uuid.UUID]*MediaItem)
+	for i := range nodes {
+		fks = append(fks, nodes[i].ID)
+		nodeids[nodes[i].ID] = nodes[i]
+		if init != nil {
+			init(nodes[i])
+		}
+	}
+	query.withFKs = true
+	query.Where(predicate.FilesystemName(func(s *sql.Selector) {
+		s.Where(sql.InValues(s.C(mediaitem.FilesystemNamesColumn), fks...))
+	}))
+	neighbors, err := query.All(ctx)
+	if err != nil {
+		return err
+	}
+	for _, n := range neighbors {
+		fk := n.media_item_filesystem_names
+		if fk == nil {
+			return fmt.Errorf(`foreign-key "media_item_filesystem_names" is nil for node %v`, n.ID)
+		}
+		node, ok := nodeids[*fk]
+		if !ok {
+			return fmt.Errorf(`unexpected referenced foreign-key "media_item_filesystem_names" returned %v for node %v`, *fk, n.ID)
 		}
 		assign(node, n)
 	}

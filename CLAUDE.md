@@ -17,7 +17,7 @@ Minimal Jellyfin-compatible media server in Go.
   bytes (see `TestScanFollowsSymlinks`). `scripts/gen-sample-library.sh` remains
   the way to make a few standalone real files without this package.
 - `ent/` — ent schema + generated code (User, AccessToken, Library, MediaItem,
-  MetadataCache).
+  FilesystemName, MetadataCache).
   Regenerate with `go generate ./ent/...` after editing `ent/schema/*`. MediaItem
   carries composite/edge indexes for the large-library query paths: a
   `(kind, sort_name, library)` index for library grids, edge-only `parent` and
@@ -30,6 +30,14 @@ Minimal Jellyfin-compatible media server in Go.
   MetadataCache persists one remote lookup per `(provider, kind, key)` (the
   normalized query → JSON payload, with a `not_found` negative flag) so a title
   is fetched at most once across rescans/restarts.
+  FilesystemName is a child table (one folder → many names, ON DELETE CASCADE)
+  holding the normalized, lower-cased on-disk name aliases a folder
+  (Series/Season/Artist/Album) has been seen under. It is the stable identity
+  `findOrCreateFolder` matches on — deliberately decoupled from the display
+  `name`, which remote enrichment may rewrite to an official title (a rescan must
+  still resolve the original on-disk spelling or the folder would duplicate). A
+  child table rather than a JSON column so the match is a direct, indexed lookup
+  (`name` index) at any library size.
 - `internal/db` — opens/migrates the SQLite (CGO `mattn/go-sqlite3`) ent client.
   The on-disk DSN sets `_journal_mode=WAL&_synchronous=NORMAL` so a large scan's
   per-row inserts don't each fsync and watcher writes don't block HTTP reads.
@@ -38,8 +46,16 @@ Minimal Jellyfin-compatible media server in Go.
   hierarchy (movies / tvshows / music dispatchers); probes files via a
   pluggable `probe.Prober` (`WithProber`). Already-indexed files are skipped
   when their `mtime`+`size` are unchanged (no re-probe); `prune` drops items
-  whose files vanished. Honours Jellyfin `.ignore` files (`ignore.go`): an empty
-  one excludes its directory, a non-empty one applies gitignore-style patterns.
+  whose files vanished *or have since become excluded* (a newly-added `.ignore`,
+  or — after an upgrade — a sample/extras file an older scan had indexed), so a
+  rescan heals entries the current ignore rules would never create. Honours
+  Jellyfin `.ignore` files (`ignore.go`): an empty one excludes its directory, a
+  non-empty one applies gitignore-style patterns. Independent of `.ignore`,
+  `ignore.go` also excludes by default the release "extras" directories
+  (`Sample`/`Trailers`/`Extras`/`Featurettes`/…, `defaultIgnoredDirs`) and
+  trailing-`sample` files (`isSampleFile`) — both on the full-scan `walk` and the
+  watcher's single-file `isIgnored` path — so a throwaway sample clip isn't
+  indexed as the real episode.
   Index mutations are serialised by a mutex so scans and the watcher don't race.
   TV episode naming (`episode.go`) is a port of Jellyfin's `Emby.Naming/TV`
   rules: an ordered regex list (transcribed from `NamingOptions.cs`) is matched
@@ -48,6 +64,11 @@ Minimal Jellyfin-compatible media server in Go.
   shows, anime absolute numbering, multi-episode ranges (`index_number_end`),
   and date-based detection; series names are normalised (year/quality tags
   stripped) so a show's seasons merge into one Series even across directories.
+  Folder identity (`findOrCreateFolder`) matches on the FilesystemName alias set
+  (case-folded), not the display `name`, so case-variant spellings merge and an
+  enrichment-rewritten title never causes a rescan to duplicate; a folder matched
+  via a legacy display-name fallback (predating the alias table) has its alias
+  backfilled.
   Episodes with no season default to season 1; date-only episodes are skipped.
   `fillAdditional` diverges from the verbatim Jellyfin port for performance
   (regexp2 backtracking made the multi-episode pass ~3.4ms/episode): it gates the
@@ -169,7 +190,13 @@ Minimal Jellyfin-compatible media server in Go.
   the Series row's `provider_ids` for reuse. `applyRemote` is the mirror of
   `applyNFO` — it fills only empty, unlocked fields (so local NFO and `metaLocked`
   always win) and downloads the poster to `cache_dir` (skipped if a local
-  `image_path` already exists, or if the file is already cached). Network happens
+  `image_path` already exists, or if the file is already cached). It also promotes
+  the provider's official `Title` to the display `name`, but only while the name
+  is still filesystem-derived (`nameIsFilesystemDerived`): a folder is checked
+  against its FilesystemName aliases, a path-matched Movie against the title
+  re-parsed from its file — so an NFO/user title is never clobbered, and the
+  on-disk identity is left untouched so rescans still resolve the item. Network
+  happens
   outside `s.mu`; only the per-item write takes the lock, so scans never block on
   TMDb. All of this is gated by config (`metadata.enabled`); the default scanner
   uses `Noop` and makes no network calls. `RefreshItem` clears the marker so a

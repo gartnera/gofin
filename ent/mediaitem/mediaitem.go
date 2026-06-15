@@ -77,6 +77,8 @@ const (
 	EdgeChildren = "children"
 	// EdgePlaystates holds the string denoting the playstates edge name in mutations.
 	EdgePlaystates = "playstates"
+	// EdgeFilesystemNames holds the string denoting the filesystem_names edge name in mutations.
+	EdgeFilesystemNames = "filesystem_names"
 	// Table holds the table name of the mediaitem in the database.
 	Table = "media_items"
 	// LibraryTable is the table that holds the library relation/edge.
@@ -101,6 +103,13 @@ const (
 	PlaystatesInverseTable = "play_states"
 	// PlaystatesColumn is the table column denoting the playstates relation/edge.
 	PlaystatesColumn = "media_item_playstates"
+	// FilesystemNamesTable is the table that holds the filesystem_names relation/edge.
+	FilesystemNamesTable = "filesystem_names"
+	// FilesystemNamesInverseTable is the table name for the FilesystemName entity.
+	// It exists in this package in order to avoid circular dependency with the "filesystemname" package.
+	FilesystemNamesInverseTable = "filesystem_names"
+	// FilesystemNamesColumn is the table column denoting the filesystem_names relation/edge.
+	FilesystemNamesColumn = "media_item_filesystem_names"
 )
 
 // Columns holds all SQL columns for mediaitem fields.
@@ -370,6 +379,20 @@ func ByPlaystates(term sql.OrderTerm, terms ...sql.OrderTerm) OrderOption {
 		sqlgraph.OrderByNeighborTerms(s, newPlaystatesStep(), append([]sql.OrderTerm{term}, terms...)...)
 	}
 }
+
+// ByFilesystemNamesCount orders the results by filesystem_names count.
+func ByFilesystemNamesCount(opts ...sql.OrderTermOption) OrderOption {
+	return func(s *sql.Selector) {
+		sqlgraph.OrderByNeighborsCount(s, newFilesystemNamesStep(), opts...)
+	}
+}
+
+// ByFilesystemNames orders the results by filesystem_names terms.
+func ByFilesystemNames(term sql.OrderTerm, terms ...sql.OrderTerm) OrderOption {
+	return func(s *sql.Selector) {
+		sqlgraph.OrderByNeighborTerms(s, newFilesystemNamesStep(), append([]sql.OrderTerm{term}, terms...)...)
+	}
+}
 func newLibraryStep() *sqlgraph.Step {
 	return sqlgraph.NewStep(
 		sqlgraph.From(Table, FieldID),
@@ -396,5 +419,12 @@ func newPlaystatesStep() *sqlgraph.Step {
 		sqlgraph.From(Table, FieldID),
 		sqlgraph.To(PlaystatesInverseTable, FieldID),
 		sqlgraph.Edge(sqlgraph.O2M, false, PlaystatesTable, PlaystatesColumn),
+	)
+}
+func newFilesystemNamesStep() *sqlgraph.Step {
+	return sqlgraph.NewStep(
+		sqlgraph.From(Table, FieldID),
+		sqlgraph.To(FilesystemNamesInverseTable, FieldID),
+		sqlgraph.Edge(sqlgraph.O2M, false, FilesystemNamesTable, FilesystemNamesColumn),
 	)
 }

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/gartnera/gofin/ent/accesstoken"
+	"github.com/gartnera/gofin/ent/filesystemname"
 	"github.com/gartnera/gofin/ent/library"
 	"github.com/gartnera/gofin/ent/mediaitem"
 	"github.com/gartnera/gofin/ent/metadatacache"
@@ -45,6 +46,12 @@ func init() {
 	accesstokenDescCreatedAt := accesstokenFields[5].Descriptor()
 	// accesstoken.DefaultCreatedAt holds the default value on creation for the created_at field.
 	accesstoken.DefaultCreatedAt = accesstokenDescCreatedAt.Default.(func() time.Time)
+	filesystemnameFields := schema.FilesystemName{}.Fields()
+	_ = filesystemnameFields
+	// filesystemnameDescName is the schema descriptor for name field.
+	filesystemnameDescName := filesystemnameFields[0].Descriptor()
+	// filesystemname.NameValidator is a validator for the "name" field. It is called by the builders before save.
+	filesystemname.NameValidator = filesystemnameDescName.Validators[0].(func(string) error)
 	libraryFields := schema.Library{}.Fields()
 	_ = libraryFields
 	// libraryDescName is the schema descriptor for name field.

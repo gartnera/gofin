@@ -33,6 +33,38 @@ var (
 			},
 		},
 	}
+	// FilesystemNamesColumns holds the columns for the "filesystem_names" table.
+	FilesystemNamesColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt, Increment: true},
+		{Name: "name", Type: field.TypeString},
+		{Name: "media_item_filesystem_names", Type: field.TypeUUID},
+	}
+	// FilesystemNamesTable holds the schema information for the "filesystem_names" table.
+	FilesystemNamesTable = &schema.Table{
+		Name:       "filesystem_names",
+		Columns:    FilesystemNamesColumns,
+		PrimaryKey: []*schema.Column{FilesystemNamesColumns[0]},
+		ForeignKeys: []*schema.ForeignKey{
+			{
+				Symbol:     "filesystem_names_media_items_filesystem_names",
+				Columns:    []*schema.Column{FilesystemNamesColumns[2]},
+				RefColumns: []*schema.Column{MediaItemsColumns[0]},
+				OnDelete:   schema.Cascade,
+			},
+		},
+		Indexes: []*schema.Index{
+			{
+				Name:    "filesystemname_name",
+				Unique:  false,
+				Columns: []*schema.Column{FilesystemNamesColumns[1]},
+			},
+			{
+				Name:    "filesystemname_name_media_item_filesystem_names",
+				Unique:  true,
+				Columns: []*schema.Column{FilesystemNamesColumns[1], FilesystemNamesColumns[2]},
+			},
+		},
+	}
 	// LibrariesColumns holds the columns for the "libraries" table.
 	LibrariesColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeUUID},
@@ -201,6 +233,7 @@ var (
 	// Tables holds all the tables in the schema.
 	Tables = []*schema.Table{
 		AccessTokensTable,
+		FilesystemNamesTable,
 		LibrariesTable,
 		MediaItemsTable,
 		MetadataCachesTable,
@@ -211,6 +244,7 @@ var (
 
 func init() {
 	AccessTokensTable.ForeignKeys[0].RefTable = UsersTable
+	FilesystemNamesTable.ForeignKeys[0].RefTable = MediaItemsTable
 	MediaItemsTable.ForeignKeys[0].RefTable = LibrariesTable
 	MediaItemsTable.ForeignKeys[1].RefTable = MediaItemsTable
 	PlayStatesTable.ForeignKeys[0].RefTable = MediaItemsTable

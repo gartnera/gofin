@@ -12,6 +12,7 @@ import (
 	"entgo.io/ent"
 	"entgo.io/ent/dialect/sql"
 	"github.com/gartnera/gofin/ent/accesstoken"
+	"github.com/gartnera/gofin/ent/filesystemname"
 	"github.com/gartnera/gofin/ent/library"
 	"github.com/gartnera/gofin/ent/mediaitem"
 	"github.com/gartnera/gofin/ent/metadatacache"
@@ -33,12 +34,13 @@ const (
 	OpUpdateOne = ent.OpUpdateOne
 
 	// Node types.
-	TypeAccessToken   = "AccessToken"
-	TypeLibrary       = "Library"
-	TypeMediaItem     = "MediaItem"
-	TypeMetadataCache = "MetadataCache"
-	TypePlayState     = "PlayState"
-	TypeUser          = "User"
+	TypeAccessToken    = "AccessToken"
+	TypeFilesystemName = "FilesystemName"
+	TypeLibrary        = "Library"
+	TypeMediaItem      = "MediaItem"
+	TypeMetadataCache  = "MetadataCache"
+	TypePlayState      = "PlayState"
+	TypeUser           = "User"
 )
 
 // AccessTokenMutation represents an operation that mutates the AccessToken nodes in the graph.
@@ -704,6 +706,399 @@ func (m *AccessTokenMutation) ResetEdge(name string) error {
 	return fmt.Errorf("unknown AccessToken edge %s", name)
 }
 
+// FilesystemNameMutation represents an operation that mutates the FilesystemName nodes in the graph.
+type FilesystemNameMutation struct {
+	config
+	op            Op
+	typ           string
+	id            *int
+	name          *string
+	clearedFields map[string]struct{}
+	owner         *uuid.UUID
+	clearedowner  bool
+	done          bool
+	oldValue      func(context.Context) (*FilesystemName, error)
+	predicates    []predicate.FilesystemName
+}
+
+var _ ent.Mutation = (*FilesystemNameMutation)(nil)
+
+// filesystemnameOption allows management of the mutation configuration using functional options.
+type filesystemnameOption func(*FilesystemNameMutation)
+
+// newFilesystemNameMutation creates new mutation for the FilesystemName entity.
+func newFilesystemNameMutation(c config, op Op, opts ...filesystemnameOption) *FilesystemNameMutation {
+	m := &FilesystemNameMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeFilesystemName,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withFilesystemNameID sets the ID field of the mutation.
+func withFilesystemNameID(id int) filesystemnameOption {
+	return func(m *FilesystemNameMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *FilesystemName
+		)
+		m.oldValue = func(ctx context.Context) (*FilesystemName, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().FilesystemName.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withFilesystemName sets the old FilesystemName of the mutation.
+func withFilesystemName(node *FilesystemName) filesystemnameOption {
+	return func(m *FilesystemNameMutation) {
+		m.oldValue = func(context.Context) (*FilesystemName, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m FilesystemNameMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m FilesystemNameMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *FilesystemNameMutation) ID() (id int, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *FilesystemNameMutation) IDs(ctx context.Context) ([]int, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().FilesystemName.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetName sets the "name" field.
+func (m *FilesystemNameMutation) SetName(s string) {
+	m.name = &s
+}
+
+// Name returns the value of the "name" field in the mutation.
+func (m *FilesystemNameMutation) Name() (r string, exists bool) {
+	v := m.name
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldName returns the old "name" field's value of the FilesystemName entity.
+// If the FilesystemName object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *FilesystemNameMutation) OldName(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldName is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldName requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldName: %w", err)
+	}
+	return oldValue.Name, nil
+}
+
+// ResetName resets all changes to the "name" field.
+func (m *FilesystemNameMutation) ResetName() {
+	m.name = nil
+}
+
+// SetOwnerID sets the "owner" edge to the MediaItem entity by id.
+func (m *FilesystemNameMutation) SetOwnerID(id uuid.UUID) {
+	m.owner = &id
+}
+
+// ClearOwner clears the "owner" edge to the MediaItem entity.
+func (m *FilesystemNameMutation) ClearOwner() {
+	m.clearedowner = true
+}
+
+// OwnerCleared reports if the "owner" edge to the MediaItem entity was cleared.
+func (m *FilesystemNameMutation) OwnerCleared() bool {
+	return m.clearedowner
+}
+
+// OwnerID returns the "owner" edge ID in the mutation.
+func (m *FilesystemNameMutation) OwnerID() (id uuid.UUID, exists bool) {
+	if m.owner != nil {
+		return *m.owner, true
+	}
+	return
+}
+
+// OwnerIDs returns the "owner" edge IDs in the mutation.
+// Note that IDs always returns len(IDs) <= 1 for unique edges, and you should use
+// OwnerID instead. It exists only for internal usage by the builders.
+func (m *FilesystemNameMutation) OwnerIDs() (ids []uuid.UUID) {
+	if id := m.owner; id != nil {
+		ids = append(ids, *id)
+	}
+	return
+}
+
+// ResetOwner resets all changes to the "owner" edge.
+func (m *FilesystemNameMutation) ResetOwner() {
+	m.owner = nil
+	m.clearedowner = false
+}
+
+// Where appends a list predicates to the FilesystemNameMutation builder.
+func (m *FilesystemNameMutation) Where(ps ...predicate.FilesystemName) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the FilesystemNameMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *FilesystemNameMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.FilesystemName, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *FilesystemNameMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *FilesystemNameMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (FilesystemName).
+func (m *FilesystemNameMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *FilesystemNameMutation) Fields() []string {
+	fields := make([]string, 0, 1)
+	if m.name != nil {
+		fields = append(fields, filesystemname.FieldName)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *FilesystemNameMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case filesystemname.FieldName:
+		return m.Name()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *FilesystemNameMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case filesystemname.FieldName:
+		return m.OldName(ctx)
+	}
+	return nil, fmt.Errorf("unknown FilesystemName field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *FilesystemNameMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case filesystemname.FieldName:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetName(v)
+		return nil
+	}
+	return fmt.Errorf("unknown FilesystemName field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *FilesystemNameMutation) AddedFields() []string {
+	return nil
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *FilesystemNameMutation) AddedField(name string) (ent.Value, bool) {
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *FilesystemNameMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	}
+	return fmt.Errorf("unknown FilesystemName numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *FilesystemNameMutation) ClearedFields() []string {
+	return nil
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *FilesystemNameMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *FilesystemNameMutation) ClearField(name string) error {
+	return fmt.Errorf("unknown FilesystemName nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *FilesystemNameMutation) ResetField(name string) error {
+	switch name {
+	case filesystemname.FieldName:
+		m.ResetName()
+		return nil
+	}
+	return fmt.Errorf("unknown FilesystemName field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *FilesystemNameMutation) AddedEdges() []string {
+	edges := make([]string, 0, 1)
+	if m.owner != nil {
+		edges = append(edges, filesystemname.EdgeOwner)
+	}
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *FilesystemNameMutation) AddedIDs(name string) []ent.Value {
+	switch name {
+	case filesystemname.EdgeOwner:
+		if id := m.owner; id != nil {
+			return []ent.Value{*id}
+		}
+	}
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *FilesystemNameMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 1)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *FilesystemNameMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *FilesystemNameMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 1)
+	if m.clearedowner {
+		edges = append(edges, filesystemname.EdgeOwner)
+	}
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *FilesystemNameMutation) EdgeCleared(name string) bool {
+	switch name {
+	case filesystemname.EdgeOwner:
+		return m.clearedowner
+	}
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *FilesystemNameMutation) ClearEdge(name string) error {
+	switch name {
+	case filesystemname.EdgeOwner:
+		m.ClearOwner()
+		return nil
+	}
+	return fmt.Errorf("unknown FilesystemName unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *FilesystemNameMutation) ResetEdge(name string) error {
+	switch name {
+	case filesystemname.EdgeOwner:
+		m.ResetOwner()
+		return nil
+	}
+	return fmt.Errorf("unknown FilesystemName edge %s", name)
+}
+
 // LibraryMutation represents an operation that mutates the Library nodes in the graph.
 type LibraryMutation struct {
 	config
@@ -1240,63 +1635,66 @@ func (m *LibraryMutation) ResetEdge(name string) error {
 // MediaItemMutation represents an operation that mutates the MediaItem nodes in the graph.
 type MediaItemMutation struct {
 	config
-	op                     Op
-	typ                    string
-	id                     *uuid.UUID
-	kind                   *mediaitem.Kind
-	name                   *string
-	sort_name              *string
-	_path                  *string
-	mtime                  *int64
-	addmtime               *int64
-	size                   *int64
-	addsize                *int64
-	container              *string
-	run_time_ticks         *int64
-	addrun_time_ticks      *int64
-	production_year        *int32
-	addproduction_year     *int32
-	index_number           *int32
-	addindex_number        *int32
-	index_number_end       *int32
-	addindex_number_end    *int32
-	parent_index_number    *int32
-	addparent_index_number *int32
-	overview               *string
-	tagline                *string
-	official_rating        *string
-	community_rating       *float32
-	addcommunity_rating    *float32
-	premiere_date          *time.Time
-	genres                 *[]string
-	appendgenres           []string
-	studios                *[]string
-	appendstudios          []string
-	people                 *[]nfo.Person
-	appendpeople           []nfo.Person
-	album_artist           *string
-	image_path             *string
-	media_streams          *[]probe.Stream
-	appendmedia_streams    []probe.Stream
-	lock_data              *bool
-	locked_fields          *[]string
-	appendlocked_fields    []string
-	provider_ids           *metadata.ProviderIDs
-	metadata_synced_at     *time.Time
-	clearedFields          map[string]struct{}
-	library                *uuid.UUID
-	clearedlibrary         bool
-	parent                 *uuid.UUID
-	clearedparent          bool
-	children               map[uuid.UUID]struct{}
-	removedchildren        map[uuid.UUID]struct{}
-	clearedchildren        bool
-	playstates             map[uuid.UUID]struct{}
-	removedplaystates      map[uuid.UUID]struct{}
-	clearedplaystates      bool
-	done                   bool
-	oldValue               func(context.Context) (*MediaItem, error)
-	predicates             []predicate.MediaItem
+	op                      Op
+	typ                     string
+	id                      *uuid.UUID
+	kind                    *mediaitem.Kind
+	name                    *string
+	sort_name               *string
+	_path                   *string
+	mtime                   *int64
+	addmtime                *int64
+	size                    *int64
+	addsize                 *int64
+	container               *string
+	run_time_ticks          *int64
+	addrun_time_ticks       *int64
+	production_year         *int32
+	addproduction_year      *int32
+	index_number            *int32
+	addindex_number         *int32
+	index_number_end        *int32
+	addindex_number_end     *int32
+	parent_index_number     *int32
+	addparent_index_number  *int32
+	overview                *string
+	tagline                 *string
+	official_rating         *string
+	community_rating        *float32
+	addcommunity_rating     *float32
+	premiere_date           *time.Time
+	genres                  *[]string
+	appendgenres            []string
+	studios                 *[]string
+	appendstudios           []string
+	people                  *[]nfo.Person
+	appendpeople            []nfo.Person
+	album_artist            *string
+	image_path              *string
+	media_streams           *[]probe.Stream
+	appendmedia_streams     []probe.Stream
+	lock_data               *bool
+	locked_fields           *[]string
+	appendlocked_fields     []string
+	provider_ids            *metadata.ProviderIDs
+	metadata_synced_at      *time.Time
+	clearedFields           map[string]struct{}
+	library                 *uuid.UUID
+	clearedlibrary          bool
+	parent                  *uuid.UUID
+	clearedparent           bool
+	children                map[uuid.UUID]struct{}
+	removedchildren         map[uuid.UUID]struct{}
+	clearedchildren         bool
+	playstates              map[uuid.UUID]struct{}
+	removedplaystates       map[uuid.UUID]struct{}
+	clearedplaystates       bool
+	filesystem_names        map[int]struct{}
+	removedfilesystem_names map[int]struct{}
+	clearedfilesystem_names bool
+	done                    bool
+	oldValue                func(context.Context) (*MediaItem, error)
+	predicates              []predicate.MediaItem
 }
 
 var _ ent.Mutation = (*MediaItemMutation)(nil)
@@ -2975,6 +3373,60 @@ func (m *MediaItemMutation) ResetPlaystates() {
 	m.removedplaystates = nil
 }
 
+// AddFilesystemNameIDs adds the "filesystem_names" edge to the FilesystemName entity by ids.
+func (m *MediaItemMutation) AddFilesystemNameIDs(ids ...int) {
+	if m.filesystem_names == nil {
+		m.filesystem_names = make(map[int]struct{})
+	}
+	for i := range ids {
+		m.filesystem_names[ids[i]] = struct{}{}
+	}
+}
+
+// ClearFilesystemNames clears the "filesystem_names" edge to the FilesystemName entity.
+func (m *MediaItemMutation) ClearFilesystemNames() {
+	m.clearedfilesystem_names = true
+}
+
+// FilesystemNamesCleared reports if the "filesystem_names" edge to the FilesystemName entity was cleared.
+func (m *MediaItemMutation) FilesystemNamesCleared() bool {
+	return m.clearedfilesystem_names
+}
+
+// RemoveFilesystemNameIDs removes the "filesystem_names" edge to the FilesystemName entity by IDs.
+func (m *MediaItemMutation) RemoveFilesystemNameIDs(ids ...int) {
+	if m.removedfilesystem_names == nil {
+		m.removedfilesystem_names = make(map[int]struct{})
+	}
+	for i := range ids {
+		delete(m.filesystem_names, ids[i])
+		m.removedfilesystem_names[ids[i]] = struct{}{}
+	}
+}
+
+// RemovedFilesystemNames returns the removed IDs of the "filesystem_names" edge to the FilesystemName entity.
+func (m *MediaItemMutation) RemovedFilesystemNamesIDs() (ids []int) {
+	for id := range m.removedfilesystem_names {
+		ids = append(ids, id)
+	}
+	return
+}
+
+// FilesystemNamesIDs returns the "filesystem_names" edge IDs in the mutation.
+func (m *MediaItemMutation) FilesystemNamesIDs() (ids []int) {
+	for id := range m.filesystem_names {
+		ids = append(ids, id)
+	}
+	return
+}
+
+// ResetFilesystemNames resets all changes to the "filesystem_names" edge.
+func (m *MediaItemMutation) ResetFilesystemNames() {
+	m.filesystem_names = nil
+	m.clearedfilesystem_names = false
+	m.removedfilesystem_names = nil
+}
+
 // Where appends a list predicates to the MediaItemMutation builder.
 func (m *MediaItemMutation) Where(ps ...predicate.MediaItem) {
 	m.predicates = append(m.predicates, ps...)
@@ -3730,7 +4182,7 @@ func (m *MediaItemMutation) ResetField(name string) error {
 
 // AddedEdges returns all edge names that were set/added in this mutation.
 func (m *MediaItemMutation) AddedEdges() []string {
-	edges := make([]string, 0, 4)
+	edges := make([]string, 0, 5)
 	if m.library != nil {
 		edges = append(edges, mediaitem.EdgeLibrary)
 	}
@@ -3742,6 +4194,9 @@ func (m *MediaItemMutation) AddedEdges() []string {
 	}
 	if m.playstates != nil {
 		edges = append(edges, mediaitem.EdgePlaystates)
+	}
+	if m.filesystem_names != nil {
+		edges = append(edges, mediaitem.EdgeFilesystemNames)
 	}
 	return edges
 }
@@ -3770,18 +4225,27 @@ func (m *MediaItemMutation) AddedIDs(name string) []ent.Value {
 			ids = append(ids, id)
 		}
 		return ids
+	case mediaitem.EdgeFilesystemNames:
+		ids := make([]ent.Value, 0, len(m.filesystem_names))
+		for id := range m.filesystem_names {
+			ids = append(ids, id)
+		}
+		return ids
 	}
 	return nil
 }
 
 // RemovedEdges returns all edge names that were removed in this mutation.
 func (m *MediaItemMutation) RemovedEdges() []string {
-	edges := make([]string, 0, 4)
+	edges := make([]string, 0, 5)
 	if m.removedchildren != nil {
 		edges = append(edges, mediaitem.EdgeChildren)
 	}
 	if m.removedplaystates != nil {
 		edges = append(edges, mediaitem.EdgePlaystates)
+	}
+	if m.removedfilesystem_names != nil {
+		edges = append(edges, mediaitem.EdgeFilesystemNames)
 	}
 	return edges
 }
@@ -3802,13 +4266,19 @@ func (m *MediaItemMutation) RemovedIDs(name string) []ent.Value {
 			ids = append(ids, id)
 		}
 		return ids
+	case mediaitem.EdgeFilesystemNames:
+		ids := make([]ent.Value, 0, len(m.removedfilesystem_names))
+		for id := range m.removedfilesystem_names {
+			ids = append(ids, id)
+		}
+		return ids
 	}
 	return nil
 }
 
 // ClearedEdges returns all edge names that were cleared in this mutation.
 func (m *MediaItemMutation) ClearedEdges() []string {
-	edges := make([]string, 0, 4)
+	edges := make([]string, 0, 5)
 	if m.clearedlibrary {
 		edges = append(edges, mediaitem.EdgeLibrary)
 	}
@@ -3820,6 +4290,9 @@ func (m *MediaItemMutation) ClearedEdges() []string {
 	}
 	if m.clearedplaystates {
 		edges = append(edges, mediaitem.EdgePlaystates)
+	}
+	if m.clearedfilesystem_names {
+		edges = append(edges, mediaitem.EdgeFilesystemNames)
 	}
 	return edges
 }
@@ -3836,6 +4309,8 @@ func (m *MediaItemMutation) EdgeCleared(name string) bool {
 		return m.clearedchildren
 	case mediaitem.EdgePlaystates:
 		return m.clearedplaystates
+	case mediaitem.EdgeFilesystemNames:
+		return m.clearedfilesystem_names
 	}
 	return false
 }
@@ -3869,6 +4344,9 @@ func (m *MediaItemMutation) ResetEdge(name string) error {
 		return nil
 	case mediaitem.EdgePlaystates:
 		m.ResetPlaystates()
+		return nil
+	case mediaitem.EdgeFilesystemNames:
+		m.ResetFilesystemNames()
 		return nil
 	}
 	return fmt.Errorf("unknown MediaItem edge %s", name)

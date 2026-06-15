@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gartnera/gofin/ent"
+	"github.com/gartnera/gofin/ent/filesystemname"
 	"github.com/gartnera/gofin/ent/mediaitem"
 	"github.com/gartnera/gofin/internal/db"
 	"github.com/gartnera/gofin/internal/metadata"
@@ -24,9 +25,10 @@ type fakeProvider struct {
 	mu        sync.Mutex
 	movie     int
 	series    int
-	poster    string          // PosterURL returned for movies
-	notFound  map[string]bool // titles that resolve to ErrNotFound
-	transport map[string]bool // titles that fail with a transport error
+	poster    string            // PosterURL returned for movies
+	notFound  map[string]bool   // titles that resolve to ErrNotFound
+	transport map[string]bool   // titles that fail with a transport error
+	titles    map[string]string // queried name -> official title to return
 }
 
 func (f *fakeProvider) Name() string { return "Tmdb" }
@@ -49,6 +51,7 @@ func (f *fakeProvider) MovieSearch(_ context.Context, title string, _ *int32) (m
 	}
 	return metadata.Result{
 		ProviderIDs: metadata.ProviderIDs{"Tmdb": "m-" + title},
+		Title:       f.titles[title],
 		Overview:    "Remote overview of " + title,
 		Genres:      []string{"Drama"},
 		People:      []nfo.Person{{Name: "Some Actor", Type: "Actor"}},
@@ -65,6 +68,7 @@ func (f *fakeProvider) SeriesSearch(_ context.Context, name string, _ *int32) (m
 	}
 	return metadata.Result{
 		ProviderIDs: metadata.ProviderIDs{"Tmdb": "s-" + name},
+		Title:       f.titles[name],
 		Overview:    "Remote overview of " + name,
 		Genres:      []string{"Sci-Fi"},
 	}, nil
@@ -156,6 +160,65 @@ func TestEnrichFillsAndCachesAcrossDuplicates(t *testing.T) {
 	sc.drainEnrich(ctx)
 	if m, _ := prov.counts(); m != 1 {
 		t.Errorf("after sweep MovieSearch calls = %d, want 1", m)
+	}
+}
+
+// TestEnrichPromotesMovieTitle checks the official title is promoted onto a
+// path-matched Movie whose name is still the filename-derived one.
+func TestEnrichPromotesMovieTitle(t *testing.T) {
+	root := t.TempDir()
+	moviesDir := filepath.Join(root, "movies")
+	writeFile(t, filepath.Join(moviesDir, "Blade Runner (1982).mp4"))
+
+	ctx := context.Background()
+	client, err := db.OpenMemory(ctx, t.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	prov := &fakeProvider{titles: map[string]string{"Blade Runner": "Blade Runner: The Final Cut"}}
+	sc := newEnrichScanner(client, prov, filepath.Join(root, "cache"))
+	lib, _ := sc.EnsureLibrary(ctx, "Movies", "movies", moviesDir)
+	if err := sc.ScanLibrary(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	sc.drainEnrich(ctx)
+
+	if _, err := client.MediaItem.Query().
+		Where(mediaitem.KindEQ(mediaitem.KindMovie), mediaitem.NameEQ("Blade Runner: The Final Cut")).
+		Only(ctx); err != nil {
+		got := movieByName(t, client, "Blade Runner")
+		t.Fatalf("movie name not promoted (still %q): %v", got.Name, err)
+	}
+}
+
+// TestEnrichDoesNotOverrideMovieNFOTitle checks an NFO-supplied movie title
+// (unlocked, but not the filename-derived name) is preserved.
+func TestEnrichDoesNotOverrideMovieNFOTitle(t *testing.T) {
+	root := t.TempDir()
+	moviesDir := filepath.Join(root, "movies")
+	writeFile(t, filepath.Join(moviesDir, "Blade Runner (1982).mp4"))
+	writeFileContent(t, filepath.Join(moviesDir, "Blade Runner (1982).nfo"),
+		`<movie><title>Curated Title</title></movie>`)
+
+	ctx := context.Background()
+	client, err := db.OpenMemory(ctx, t.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	prov := &fakeProvider{titles: map[string]string{"Curated Title": "Provider Title", "Blade Runner": "Provider Title"}}
+	sc := newEnrichScanner(client, prov, filepath.Join(root, "cache"))
+	lib, _ := sc.EnsureLibrary(ctx, "Movies", "movies", moviesDir)
+	if err := sc.ScanLibrary(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	sc.drainEnrich(ctx)
+
+	if m := movieByName(t, client, "Curated Title"); m.Name != "Curated Title" {
+		t.Errorf("Name = %q, want NFO title preserved", m.Name)
 	}
 }
 
@@ -408,5 +471,82 @@ func TestEnrichSeries(t *testing.T) {
 	}
 	if series.Overview == "" || series.ProviderIds["Tmdb"] != "s-Firefly" {
 		t.Errorf("series not enriched: overview=%q ids=%v", series.Overview, series.ProviderIds)
+	}
+}
+
+// TestEnrichPromotesOfficialTitle checks that the enricher rewrites the display
+// name to the provider's official title when the current name is still the
+// filesystem-derived one, while leaving the filesystem alias intact so rescans
+// still resolve the folder.
+func TestEnrichPromotesOfficialTitle(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "tv", "lioness", "lioness S02E01.mkv"))
+
+	ctx := context.Background()
+	client, err := db.OpenMemory(ctx, t.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	prov := &fakeProvider{titles: map[string]string{"lioness": "Special Ops: Lioness"}}
+	sc := newEnrichScanner(client, prov, filepath.Join(root, "cache"))
+	lib, _ := sc.EnsureLibrary(ctx, "TV", "tvshows", filepath.Join(root, "tv"))
+	if err := sc.ScanLibrary(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	sc.drainEnrich(ctx)
+
+	series, err := client.MediaItem.Query().Where(mediaitem.KindEQ(mediaitem.KindSeries)).Only(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if series.Name != "Special Ops: Lioness" {
+		t.Errorf("Name = %q, want the official title", series.Name)
+	}
+	// The on-disk alias must survive the rename so rescans still match.
+	if ok, _ := series.QueryFilesystemNames().Where(filesystemname.NameEQ("lioness")).Exist(ctx); !ok {
+		t.Error("filesystem alias 'lioness' lost after title promotion")
+	}
+}
+
+// TestEnrichDoesNotOverrideNFOTitle checks that a name set by a local NFO (or a
+// user edit) — i.e. a name that is not one of the folder's filesystem aliases —
+// is never clobbered by the provider's title.
+func TestEnrichDoesNotOverrideNFOTitle(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "tv", "lioness", "lioness S02E01.mkv"))
+
+	ctx := context.Background()
+	client, err := db.OpenMemory(ctx, t.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	prov := &fakeProvider{titles: map[string]string{"lioness": "Special Ops: Lioness"}}
+	sc := newEnrichScanner(client, prov, filepath.Join(root, "cache"))
+	lib, _ := sc.EnsureLibrary(ctx, "TV", "tvshows", filepath.Join(root, "tv"))
+	if err := sc.ScanLibrary(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a curated display name (as an NFO/user edit would leave it) that
+	// is not one of the filesystem aliases.
+	series, err := client.MediaItem.Query().Where(mediaitem.KindEQ(mediaitem.KindSeries)).Only(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := series.Update().SetName("My Custom Title").ClearMetadataSyncedAt().Exec(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sc.maybeEnrich(series)
+	sc.drainEnrich(ctx)
+
+	got, err := client.MediaItem.Get(ctx, series.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Name != "My Custom Title" {
+		t.Errorf("Name = %q, want the curated title preserved", got.Name)
 	}
 }

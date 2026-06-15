@@ -10,6 +10,7 @@ import (
 
 	"entgo.io/ent/dialect/sql/sqlgraph"
 	"entgo.io/ent/schema/field"
+	"github.com/gartnera/gofin/ent/filesystemname"
 	"github.com/gartnera/gofin/ent/library"
 	"github.com/gartnera/gofin/ent/mediaitem"
 	"github.com/gartnera/gofin/ent/playstate"
@@ -422,6 +423,21 @@ func (_c *MediaItemCreate) AddPlaystates(v ...*PlayState) *MediaItemCreate {
 	return _c.AddPlaystateIDs(ids...)
 }
 
+// AddFilesystemNameIDs adds the "filesystem_names" edge to the FilesystemName entity by IDs.
+func (_c *MediaItemCreate) AddFilesystemNameIDs(ids ...int) *MediaItemCreate {
+	_c.mutation.AddFilesystemNameIDs(ids...)
+	return _c
+}
+
+// AddFilesystemNames adds the "filesystem_names" edges to the FilesystemName entity.
+func (_c *MediaItemCreate) AddFilesystemNames(v ...*FilesystemName) *MediaItemCreate {
+	ids := make([]int, len(v))
+	for i := range v {
+		ids[i] = v[i].ID
+	}
+	return _c.AddFilesystemNameIDs(ids...)
+}
+
 // Mutation returns the MediaItemMutation object of the builder.
 func (_c *MediaItemCreate) Mutation() *MediaItemMutation {
 	return _c.mutation
@@ -767,6 +783,22 @@ func (_c *MediaItemCreate) createSpec() (*MediaItem, *sqlgraph.CreateSpec) {
 			Bidi:    false,
 			Target: &sqlgraph.EdgeTarget{
 				IDSpec: sqlgraph.NewFieldSpec(playstate.FieldID, field.TypeUUID),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges = append(_spec.Edges, edge)
+	}
+	if nodes := _c.mutation.FilesystemNamesIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   mediaitem.FilesystemNamesTable,
+			Columns: []string{mediaitem.FilesystemNamesColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(filesystemname.FieldID, field.TypeInt),
 			},
 		}
 		for _, k := range nodes {
