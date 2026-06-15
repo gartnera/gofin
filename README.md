@@ -71,9 +71,10 @@ unsupported.
   premiere date and **poster**) — opt-in (set `metadata.enabled` plus a
   `tmdb_token` and/or a `metadata.jellyfin` block with the peer's `url` +
   `api_key`). Multiple providers form a chain consulted in order (peer Jellyfin
-  first, then TMDb): each fills only the gaps the earlier ones left, so running
-  gofin alongside an existing Jellyfin server reuses that server's curated
-  metadata. Fetching runs in a background worker, never blocks scanning, reuses
+  first, then TMDb) and the first match wins — a hit on the peer Jellyfin server
+  short-circuits the TMDb lookup, so running gofin alongside an existing Jellyfin
+  server reuses that server's curated metadata without any remote-database calls.
+  Fetching runs in a background worker, never blocks scanning, reuses
   the local library before any remote call, and caches every response (including
   posters) on disk so rescans and restarts make no repeat requests. Local
   NFO/artwork and locked fields always win — remote only fills gaps.

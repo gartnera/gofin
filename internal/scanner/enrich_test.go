@@ -467,10 +467,10 @@ func (p *staticProvider) SeriesSearch(context.Context, string, *int32) (metadata
 	return p.res, p.err
 }
 
-// TestEnrichMergesProviderChain checks that with several providers, the first to
-// supply a field wins and later providers fill only the gaps, while provider ids
-// from all of them are preserved.
-func TestEnrichMergesProviderChain(t *testing.T) {
+// TestEnrichFirstMatchWins checks that a match on the first provider in the
+// chain (the peer Jellyfin server) short-circuits the rest — the later TMDb
+// lookup is never made.
+func TestEnrichFirstMatchWins(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "movies", "Inception (2010).mp4"))
 
@@ -481,16 +481,14 @@ func TestEnrichMergesProviderChain(t *testing.T) {
 	}
 	defer client.Close()
 
-	// Peer Jellyfin supplies the overview but no genres; TMDb supplies genres
-	// (and a contested overview that must lose to the first provider).
 	peer := &staticProvider{name: "Jellyfin", res: metadata.Result{
 		ProviderIDs: metadata.ProviderIDs{"Jellyfin": "peer-1", "Imdb": "tt1375666"},
 		Overview:    "Overview from peer",
+		Genres:      []string{"Action"},
 	}}
 	tmdb := &staticProvider{name: "Tmdb", res: metadata.Result{
 		ProviderIDs: metadata.ProviderIDs{"Tmdb": "27205"},
 		Overview:    "Overview from tmdb",
-		Genres:      []string{"Action"},
 	}}
 
 	sc := New(client,
@@ -507,15 +505,53 @@ func TestEnrichMergesProviderChain(t *testing.T) {
 
 	m := movieByName(t, client, "Inception")
 	if m.Overview != "Overview from peer" {
-		t.Errorf("Overview = %q, want the first provider's value to win", m.Overview)
+		t.Errorf("Overview = %q, want the peer's value", m.Overview)
 	}
-	if len(m.Genres) != 1 || m.Genres[0] != "Action" {
-		t.Errorf("Genres = %v, want [Action] filled by the second provider", m.Genres)
+	if m.ProviderIds["Tmdb"] != "" {
+		t.Errorf("ProviderIds has a Tmdb id %q; TMDb should not have been consulted", m.ProviderIds["Tmdb"])
 	}
-	for _, k := range []string{"Jellyfin", "Imdb", "Tmdb"} {
-		if m.ProviderIds[k] == "" {
-			t.Errorf("ProviderIds missing %q: %v", k, m.ProviderIds)
-		}
+	if peer.calls != 1 {
+		t.Errorf("peer calls = %d, want 1", peer.calls)
+	}
+	if tmdb.calls != 0 {
+		t.Errorf("tmdb calls = %d, want 0 (a peer match short-circuits the chain)", tmdb.calls)
+	}
+}
+
+// TestEnrichFallsThroughOnNotFound checks the chain advances to the next
+// provider when an earlier one has no match.
+func TestEnrichFallsThroughOnNotFound(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "movies", "Inception (2010).mp4"))
+
+	ctx := context.Background()
+	client, err := db.OpenMemory(ctx, t.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	peer := &staticProvider{name: "Jellyfin", err: metadata.ErrNotFound}
+	tmdb := &staticProvider{name: "Tmdb", res: metadata.Result{
+		ProviderIDs: metadata.ProviderIDs{"Tmdb": "27205"},
+		Overview:    "Overview from tmdb",
+	}}
+
+	sc := New(client,
+		WithProber(probe.Noop{}),
+		WithMetadataProvider(peer, tmdb),
+		WithImageCacheDir(filepath.Join(root, "cache")),
+		WithMetadataTTL(time.Hour),
+	)
+	lib, _ := sc.EnsureLibrary(ctx, "Movies", "movies", filepath.Join(root, "movies"))
+	if err := sc.ScanLibrary(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	sc.drainEnrich(ctx)
+
+	m := movieByName(t, client, "Inception")
+	if m.Overview != "Overview from tmdb" {
+		t.Errorf("Overview = %q, want TMDb's value after the peer missed", m.Overview)
 	}
 	if peer.calls != 1 || tmdb.calls != 1 {
 		t.Errorf("provider calls: peer=%d tmdb=%d, want 1 each", peer.calls, tmdb.calls)

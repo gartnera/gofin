@@ -156,16 +156,16 @@ func (s *Scanner) enrichItem(ctx context.Context, id uuid.UUID) {
 		return
 	}
 
-	// Consult each provider in order and merge their results: an earlier
-	// provider wins a contested field, and later ones fill only the gaps it
-	// left (the same gap-filling discipline applyRemote applies against local
-	// data). posterProvider records which provider supplied the chosen poster
-	// so cacheImage can name the file and find its id.
-	var merged metadata.Result
-	posterProvider := ""
+	// Consult each provider in order and take the first match: a later provider
+	// is only tried when the earlier one had no result for the item (so a hit on
+	// the peer Jellyfin server short-circuits the TMDb lookup entirely). A
+	// transport error stops the chain and leaves the item unsynced so the next
+	// sweep retries from the top.
+	var res metadata.Result
+	provider := ""
 	found := false
 	for _, p := range s.providers {
-		res, lookErr := s.lookup(ctx, p, kind, key, func() (metadata.Result, error) {
+		r, lookErr := s.lookup(ctx, p, kind, key, func() (metadata.Result, error) {
 			if it.Kind == mediaitem.KindMovie {
 				return p.MovieSearch(ctx, it.Name, it.ProductionYear)
 			}
@@ -175,13 +175,12 @@ func (s *Scanner) enrichItem(ctx context.Context, id uuid.UUID) {
 			if errors.Is(lookErr, metadata.ErrNotFound) {
 				continue
 			}
-			// Transport error from any provider: leave the item unsynced and
-			// apply nothing, so the next sweep retries the whole chain (the
-			// cache makes re-querying the providers that already answered cheap).
+			// Transport error: leave the item unsynced and apply nothing, so the
+			// next sweep retries the chain from the top.
 			return
 		}
-		found = true
-		mergeResult(&merged, res, p.Name(), &posterProvider)
+		res, provider, found = r, p.Name(), true
+		break
 	}
 	if !found {
 		// Every provider returned a definitive not-found; mark synced so the
@@ -194,9 +193,9 @@ func (s *Scanner) enrichItem(ctx context.Context, id uuid.UUID) {
 	// artwork; applyRemote re-checks under the lock before using the path.
 	poster := ""
 	if it.ImagePath == "" {
-		poster = s.cacheImage(ctx, posterProvider, merged)
+		poster = s.cacheImage(ctx, provider, res)
 	}
-	s.applyRemote(ctx, id, merged, poster)
+	s.applyRemote(ctx, id, res, poster)
 }
 
 // lookup resolves a remote result for (provider, kind, key), consulting the
@@ -417,52 +416,6 @@ func (s *Scanner) cacheImage(ctx context.Context, provider string, res metadata.
 // fresh reports whether a cache row fetched at t is still within ttl.
 func fresh(t time.Time, ttl time.Duration) bool {
 	return time.Since(t) < ttl
-}
-
-// mergeResult folds src into dst, the accumulator for one item across the
-// provider chain. Each scalar/slice field is taken from src only when dst still
-// lacks it, so the first provider to supply a value wins (later providers fill
-// gaps) — the same precedence applyRemote then applies against local data.
-// provider names the source of src; when it supplies the first poster, its name
-// is recorded in *posterProvider so cacheImage can name the file and resolve the
-// id. ProviderIDs from every provider are merged so cross-provider IDs (e.g. the
-// peer's Tmdb/Imdb ids) are all preserved.
-func mergeResult(dst *metadata.Result, src metadata.Result, provider string, posterProvider *string) {
-	if dst.Title == "" {
-		dst.Title = src.Title
-	}
-	if dst.Overview == "" {
-		dst.Overview = src.Overview
-	}
-	if dst.Tagline == "" {
-		dst.Tagline = src.Tagline
-	}
-	if dst.OfficialRating == "" {
-		dst.OfficialRating = src.OfficialRating
-	}
-	if dst.Year == nil {
-		dst.Year = src.Year
-	}
-	if dst.PremiereDate == nil {
-		dst.PremiereDate = src.PremiereDate
-	}
-	if dst.CommunityRating == nil {
-		dst.CommunityRating = src.CommunityRating
-	}
-	if len(dst.Genres) == 0 {
-		dst.Genres = src.Genres
-	}
-	if len(dst.Studios) == 0 {
-		dst.Studios = src.Studios
-	}
-	if len(dst.People) == 0 {
-		dst.People = src.People
-	}
-	if dst.PosterURL == "" && src.PosterURL != "" {
-		dst.PosterURL = src.PosterURL
-		*posterProvider = provider
-	}
-	dst.ProviderIDs = mergeIDs(dst.ProviderIDs, src.ProviderIDs)
 }
 
 // mergeIDs overlays add onto base, returning a new map (base may be nil).

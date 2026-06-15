@@ -187,11 +187,10 @@ Minimal Jellyfin-compatible media server in Go.
   `/Items/{id}/Images/Primary` as the `PosterURL`; meant for running gofin
   alongside an existing curated server). The scanner takes an ordered *chain* of
   providers (`WithMetadataProvider(...providers)`, stored in `s.providers`); the
-  enricher consults each in order and `mergeResult` folds their results so the
-  first provider to supply a field wins and later ones fill only the gaps (the
-  same gap-fill discipline `applyRemote` then applies against local data), while
-  `ProviderIDs` from every provider are merged. The serve command builds the chain
-  peer-Jellyfin-first, then TMDb.
+  enricher consults each in order and takes the *first match* — a later provider
+  is only tried when the earlier one returned not-found, so a hit on the peer
+  Jellyfin server short-circuits the TMDb lookup entirely. The serve command
+  builds the chain peer-Jellyfin-first, then TMDb.
   Enrichment itself lives in `internal/scanner/enrich.go`: a background worker
   (`StartEnricher`, started by `serve`) fed by a non-blocking channel from the
   index funcs (`maybeEnrich` enqueues un-enriched Movie/Series rows) plus a
@@ -201,10 +200,9 @@ Minimal Jellyfin-compatible media server in Go.
   by `(provider, normalized query)`, so two items with the same title share one
   lookup per provider and a miss is cached negatively) before ever calling the
   provider, and series identity is stamped on the Series row's `provider_ids` for
-  reuse. A transport error from any provider in the chain leaves the item unsynced
-  and applies nothing, so the next sweep retries the whole chain (the cache makes
-  re-querying providers that already answered cheap); the item is marked synced
-  only when every provider returned a definitive not-found. `applyRemote` is the mirror of
+  reuse. A transport error from a provider stops the chain and leaves the item
+  unsynced, so the next sweep retries from the top; the item is marked synced only
+  when every provider in the chain returned a definitive not-found. `applyRemote` is the mirror of
   `applyNFO` — it fills only empty, unlocked fields (so local NFO and `metaLocked`
   always win) and downloads the poster to `cache_dir` (skipped if a local
   `image_path` already exists, or if the file is already cached). It also promotes
