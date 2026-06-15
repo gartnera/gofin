@@ -113,7 +113,7 @@ func TestPlanTranscodeAudioItem(t *testing.T) {
 
 func TestTranscodeSourceAdvertisesTranscoding(t *testing.T) {
 	it := videoItem("mkv", vstream("h264"), astream("eac3"))
-	ms := TranscodeSource(it, "tok123")
+	ms := TranscodeSource(it, "tok123", 0)
 	if ms.GetSupportsDirectPlay() || ms.GetSupportsDirectStream() {
 		t.Error("transcode source should not support direct play/stream")
 	}
@@ -137,8 +137,22 @@ func TestTranscodeSourceAdvertisesTranscoding(t *testing.T) {
 
 func TestTranscodeURLAudioUsesAudioRoute(t *testing.T) {
 	it := &ent.MediaItem{ID: uuid.New(), Kind: mediaitem.KindAudio, Container: "mka"}
-	url := TranscodeURL(it, "")
+	url := TranscodeURL(it, "", 0)
 	if !strings.HasPrefix(url, "/Audio/") || !strings.Contains(url, "stream.mp3") {
 		t.Errorf("audio transcode URL = %q, want /Audio/.../stream.mp3", url)
+	}
+}
+
+func TestTranscodeURLCarriesStartTimeTicks(t *testing.T) {
+	it := videoItem("mkv", vstream("h264"), astream("eac3"))
+	// The web client re-requests with a seek position; it must reach the URL so
+	// the stream resumes from there rather than restarting at 0.
+	url := TranscodeURL(it, "tok", 50_000_000) // 5s in 100-ns ticks
+	if !strings.Contains(url, "StartTimeTicks=50000000") {
+		t.Errorf("URL %q missing StartTimeTicks", url)
+	}
+	// Position 0 (top of playback) keeps the URL clean.
+	if got := TranscodeURL(it, "tok", 0); strings.Contains(got, "StartTimeTicks") {
+		t.Errorf("URL at position 0 should omit StartTimeTicks: %q", got)
 	}
 }

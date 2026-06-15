@@ -2,12 +2,14 @@ package server_test
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/gartnera/gofin/internal/db"
@@ -118,6 +120,41 @@ func TestPlaybackInfoDirectPlayWithoutFFmpeg(t *testing.T) {
 	}
 	if !pb.MediaSources[0].GetSupportsDirectPlay() {
 		t.Error("without ffmpeg the source should advertise direct play")
+	}
+}
+
+func TestPlaybackInfoSeekCarriesStartTimeTicks(t *testing.T) {
+	// The web client can't seek a transcode locally; it re-requests PlaybackInfo
+	// with a StartTimeTicks query param on each scrub. That offset must reach the
+	// returned TranscodingUrl or the stream restarts at 0 (the "can't scrub" bug).
+	env := buildMovieEnv(t, eac3Prober{}, "ffmpeg", func(dir string) {
+		writeMedia(t, filepath.Join(dir, "Inception (2010).mkv"), "payload")
+	})
+	client := authedClient(env.srv.URL, env.token)
+	movieID := firstMovie(t, client)
+
+	req, _ := http.NewRequest(http.MethodPost,
+		env.srv.URL+"/Items/"+movieID+"/PlaybackInfo?StartTimeTicks=50000000&api_key="+env.token, nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("PlaybackInfo POST: %v", err)
+	}
+	defer resp.Body.Close()
+
+	var pb struct {
+		MediaSources []struct {
+			TranscodingUrl      string
+			SupportsTranscoding bool
+		}
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&pb); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(pb.MediaSources) != 1 || !pb.MediaSources[0].SupportsTranscoding {
+		t.Fatalf("expected a transcoding source, got %+v", pb.MediaSources)
+	}
+	if !strings.Contains(pb.MediaSources[0].TranscodingUrl, "StartTimeTicks=50000000") {
+		t.Errorf("TranscodingUrl %q does not carry the seek position", pb.MediaSources[0].TranscodingUrl)
 	}
 }
 

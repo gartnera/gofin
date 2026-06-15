@@ -151,17 +151,5 @@ func ffmpegArgs(path string, plan jellyfin.TranscodePlan, startSecs float64, aac
 // startSeconds returns the seek offset in seconds from the request's
 // StartTimeTicks query param (Jellyfin 100-ns ticks), or 0 if absent/invalid.
 func startSeconds(r *http.Request) float64 {
-	q := r.URL.Query()
-	v := q.Get("StartTimeTicks")
-	if v == "" {
-		v = q.Get("startTimeTicks")
-	}
-	if v == "" {
-		return 0
-	}
-	ticks, err := strconv.ParseInt(v, 10, 64)
-	if err != nil || ticks <= 0 {
-		return 0
-	}
-	return float64(ticks) / 1e7
+	return float64(startTimeTicksParam(r)) / 1e7
 }
