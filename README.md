@@ -66,13 +66,17 @@ unsupported.
   folders are detected) but watches individual leaf folders only when modified
   within a recency window (default 7 days, `watch.window_days`); a periodic full
   rescan (default daily, `watch.rescan_hours`) heals anything the window skipped.
-- [x] **Remote metadata** for movies and TV series via **TMDb** (overview,
-  genres, studios, cast/crew, ratings, premiere date and **poster**) — opt-in
-  (set `metadata.enabled` + a `tmdb_token` in config). Fetching runs in a
-  background worker, never blocks scanning, reuses the local library before any
-  remote call, and caches every response (including posters) on disk so rescans
-  and restarts make no repeat requests. Local NFO/artwork and locked fields
-  always win — remote only fills gaps.
+- [x] **Remote metadata** for movies and TV series via **TMDb** and/or a **peer
+  Jellyfin/Emby server** (overview, genres, studios, cast/crew, ratings,
+  premiere date and **poster**) — opt-in (set `metadata.enabled` plus a
+  `tmdb_token` and/or a `metadata.jellyfin` block with the peer's `url` +
+  `api_key`). Multiple providers form a chain consulted in order (peer Jellyfin
+  first, then TMDb): each fills only the gaps the earlier ones left, so running
+  gofin alongside an existing Jellyfin server reuses that server's curated
+  metadata. Fetching runs in a background worker, never blocks scanning, reuses
+  the local library before any remote call, and caches every response (including
+  posters) on disk so rescans and restarts make no repeat requests. Local
+  NFO/artwork and locked fields always win — remote only fills gaps.
 - [x] **Quick Connect** — passwordless login via a short code approved from an
   already-signed-in session (`/QuickConnect/*` + `AuthenticateWithQuickConnect`).
   Enabled by default; disable with `quick_connect: false` in config.

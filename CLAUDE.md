@@ -5,8 +5,10 @@ Minimal Jellyfin-compatible media server in Go.
 ## Architecture
 - `cmd/gofin` — cobra CLI: `serve`, `migrate`, `user add`, `sample`.
 - `internal/config` — YAML config (`gofin.yaml`). Includes an optional
-  `metadata` block (`enabled`, `tmdb_token`, `cache_dir`, `ttl_days`) gating
-  remote metadata fetching; validation requires a token when enabled.
+  `metadata` block (`enabled`, `tmdb_token`, an optional `jellyfin` peer block
+  with `url`+`api_key`, `cache_dir`, `ttl_days`) gating remote metadata
+  fetching; validation requires at least one provider (a token and/or the
+  jellyfin block) when enabled, and both jellyfin fields when that block is set.
 - `internal/sample` — generates large synthetic libraries (realistic
   movie/episode/track names + layouts) for benchmarking and load-testing; backs
   the `gofin sample` command. Default mode writes empty placeholder files (fast,
@@ -175,19 +177,34 @@ Minimal Jellyfin-compatible media server in Go.
 - `internal/metadata` — pluggable remote-metadata fetching behind a `Provider`
   interface (`MovieSearch`/`SeriesSearch` returning a normalized `Result` that is
   a superset of `nfo.Info` plus `ProviderIDs` and a `PosterURL`), mirroring the
-  `probe.Prober` pattern. `Noop` is the default (no network). The `tmdb`
-  subpackage is the concrete provider (stdlib `net/http`, v4 bearer token,
-  rate-gated, `/configuration` for image URLs). It is a leaf package (imports
-  only `nfo`), so `ent/schema` can import `metadata.ProviderIDs` without a cycle.
+  `probe.Prober` pattern. `Noop` is the default (no network). Two concrete
+  providers live in subpackages, both leaf packages (importing only `nfo`/the
+  parent `metadata`), so `ent/schema` can import `metadata.ProviderIDs` without a
+  cycle: `tmdb` (stdlib `net/http`, v4 bearer token, rate-gated, `/configuration`
+  for image URLs) and `jellyfin` (a peer Jellyfin/Emby server — searches its
+  `/Items` recursively with an `X-Emby-Token` API key, maps the BaseItemDto-shaped
+  JSON, passes the peer's external `ProviderIds` through, and exposes the peer's
+  `/Items/{id}/Images/Primary` as the `PosterURL`; meant for running gofin
+  alongside an existing curated server). The scanner takes an ordered *chain* of
+  providers (`WithMetadataProvider(...providers)`, stored in `s.providers`); the
+  enricher consults each in order and `mergeResult` folds their results so the
+  first provider to supply a field wins and later ones fill only the gaps (the
+  same gap-fill discipline `applyRemote` then applies against local data), while
+  `ProviderIDs` from every provider are merged. The serve command builds the chain
+  peer-Jellyfin-first, then TMDb.
   Enrichment itself lives in `internal/scanner/enrich.go`: a background worker
   (`StartEnricher`, started by `serve`) fed by a non-blocking channel from the
   index funcs (`maybeEnrich` enqueues un-enriched Movie/Series rows) plus a
   durable marker (`metadata_synced_at`) and a periodic+startup `sweep` of nil
   markers as the backstop for restarts/dropped sends. The worker resolves a match
-  "library-first": it consults the `MetadataCache` table (keyed by the normalized
-  query, so two items with the same title share one lookup and a miss is cached
-  negatively) before ever calling the provider, and series identity is stamped on
-  the Series row's `provider_ids` for reuse. `applyRemote` is the mirror of
+  "library-first": for each provider it consults the `MetadataCache` table (keyed
+  by `(provider, normalized query)`, so two items with the same title share one
+  lookup per provider and a miss is cached negatively) before ever calling the
+  provider, and series identity is stamped on the Series row's `provider_ids` for
+  reuse. A transport error from any provider in the chain leaves the item unsynced
+  and applies nothing, so the next sweep retries the whole chain (the cache makes
+  re-querying providers that already answered cheap); the item is marked synced
+  only when every provider returned a definitive not-found. `applyRemote` is the mirror of
   `applyNFO` — it fills only empty, unlocked fields (so local NFO and `metaLocked`
   always win) and downloads the poster to `cache_dir` (skipped if a local
   `image_path` already exists, or if the file is already cached). It also promotes
@@ -198,8 +215,8 @@ Minimal Jellyfin-compatible media server in Go.
   on-disk identity is left untouched so rescans still resolve the item. Network
   happens
   outside `s.mu`; only the per-item write takes the lock, so scans never block on
-  TMDb. All of this is gated by config (`metadata.enabled`); the default scanner
-  uses `Noop` and makes no network calls. `RefreshItem` clears the marker so a
+  the providers. All of this is gated by config (`metadata.enabled`); with no
+  providers configured the scanner makes no network calls. `RefreshItem` clears the marker so a
   manual refresh re-pulls. Per-episode/season and music providers are out of
   scope for now.
 - `internal/discovery` — UDP client auto-discovery responder (port 7359, a port

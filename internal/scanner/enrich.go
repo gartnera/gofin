@@ -145,25 +145,48 @@ func (s *Scanner) enrichItem(ctx context.Context, id uuid.UUID) {
 		return
 	}
 
-	var res metadata.Result
-	var lookErr error
+	var kind, key string
 	switch it.Kind {
 	case mediaitem.KindMovie:
-		res, lookErr = s.lookup(ctx, "movie-search", movieKey(it), func() (metadata.Result, error) {
-			return s.meta.MovieSearch(ctx, it.Name, it.ProductionYear)
-		})
+		kind, key = "movie-search", movieKey(it)
 	case mediaitem.KindSeries:
-		res, lookErr = s.lookup(ctx, "series-search", seriesKey(it), func() (metadata.Result, error) {
-			return s.meta.SeriesSearch(ctx, it.Name, it.ProductionYear)
-		})
+		kind, key = "series-search", seriesKey(it)
 	default:
 		s.markSynced(ctx, id)
 		return
 	}
-	if lookErr != nil {
-		if errors.Is(lookErr, metadata.ErrNotFound) {
-			s.markSynced(ctx, id)
+
+	// Consult each provider in order and merge their results: an earlier
+	// provider wins a contested field, and later ones fill only the gaps it
+	// left (the same gap-filling discipline applyRemote applies against local
+	// data). posterProvider records which provider supplied the chosen poster
+	// so cacheImage can name the file and find its id.
+	var merged metadata.Result
+	posterProvider := ""
+	found := false
+	for _, p := range s.providers {
+		res, lookErr := s.lookup(ctx, p, kind, key, func() (metadata.Result, error) {
+			if it.Kind == mediaitem.KindMovie {
+				return p.MovieSearch(ctx, it.Name, it.ProductionYear)
+			}
+			return p.SeriesSearch(ctx, it.Name, it.ProductionYear)
+		})
+		if lookErr != nil {
+			if errors.Is(lookErr, metadata.ErrNotFound) {
+				continue
+			}
+			// Transport error from any provider: leave the item unsynced and
+			// apply nothing, so the next sweep retries the whole chain (the
+			// cache makes re-querying the providers that already answered cheap).
+			return
 		}
+		found = true
+		mergeResult(&merged, res, p.Name(), &posterProvider)
+	}
+	if !found {
+		// Every provider returned a definitive not-found; mark synced so the
+		// item isn't re-swept in vain.
+		s.markSynced(ctx, id)
 		return
 	}
 	// Download the poster (network + disk I/O) here, outside s.mu, so a slow
@@ -171,17 +194,17 @@ func (s *Scanner) enrichItem(ctx context.Context, id uuid.UUID) {
 	// artwork; applyRemote re-checks under the lock before using the path.
 	poster := ""
 	if it.ImagePath == "" {
-		poster = s.cacheImage(ctx, res)
+		poster = s.cacheImage(ctx, posterProvider, merged)
 	}
-	s.applyRemote(ctx, id, res, poster)
+	s.applyRemote(ctx, id, merged, poster)
 }
 
-// lookup resolves a remote result for (kind, key), consulting the persistent
-// MetadataCache first so a title is fetched at most once. A cached miss returns
-// ErrNotFound without a network call; a stale or absent entry triggers fetch and
-// (re)caches the outcome.
-func (s *Scanner) lookup(ctx context.Context, kind, key string, fetch func() (metadata.Result, error)) (metadata.Result, error) {
-	provider := s.meta.Name()
+// lookup resolves a remote result for (provider, kind, key), consulting the
+// persistent MetadataCache first so a title is fetched at most once per
+// provider. A cached miss returns ErrNotFound without a network call; a stale or
+// absent entry triggers fetch and (re)caches the outcome.
+func (s *Scanner) lookup(ctx context.Context, p metadata.Provider, kind, key string, fetch func() (metadata.Result, error)) (metadata.Result, error) {
+	provider := p.Name()
 	row, err := s.client.MetadataCache.Query().
 		Where(metadatacache.Provider(provider), metadatacache.Kind(kind), metadatacache.Key(key)).
 		Only(ctx)
@@ -338,13 +361,15 @@ func (s *Scanner) markSynced(ctx context.Context, id uuid.UUID) {
 }
 
 // cacheImage downloads a poster to the image cache dir and returns its local
-// path, skipping the download if the file already exists. Best-effort: any
-// failure returns "" and the item simply keeps no image.
-func (s *Scanner) cacheImage(ctx context.Context, res metadata.Result) string {
-	if s.imageCache == "" || res.PosterURL == "" {
+// path, skipping the download if the file already exists. provider is the name
+// of the provider that supplied the poster (used for the id and the cache
+// filename). Best-effort: any failure returns "" and the item simply keeps no
+// image.
+func (s *Scanner) cacheImage(ctx context.Context, provider string, res metadata.Result) string {
+	if s.imageCache == "" || res.PosterURL == "" || provider == "" {
 		return ""
 	}
-	id := res.ProviderIDs[s.meta.Name()]
+	id := res.ProviderIDs[provider]
 	if id == "" {
 		return ""
 	}
@@ -352,7 +377,7 @@ func (s *Scanner) cacheImage(ctx context.Context, res metadata.Result) string {
 	if ext == "" {
 		ext = ".jpg"
 	}
-	dest := filepath.Join(s.imageCache, fmt.Sprintf("%s-%s-poster%s", strings.ToLower(s.meta.Name()), id, ext))
+	dest := filepath.Join(s.imageCache, fmt.Sprintf("%s-%s-poster%s", strings.ToLower(provider), id, ext))
 	if _, err := os.Stat(dest); err == nil {
 		return dest
 	}
@@ -392,6 +417,52 @@ func (s *Scanner) cacheImage(ctx context.Context, res metadata.Result) string {
 // fresh reports whether a cache row fetched at t is still within ttl.
 func fresh(t time.Time, ttl time.Duration) bool {
 	return time.Since(t) < ttl
+}
+
+// mergeResult folds src into dst, the accumulator for one item across the
+// provider chain. Each scalar/slice field is taken from src only when dst still
+// lacks it, so the first provider to supply a value wins (later providers fill
+// gaps) — the same precedence applyRemote then applies against local data.
+// provider names the source of src; when it supplies the first poster, its name
+// is recorded in *posterProvider so cacheImage can name the file and resolve the
+// id. ProviderIDs from every provider are merged so cross-provider IDs (e.g. the
+// peer's Tmdb/Imdb ids) are all preserved.
+func mergeResult(dst *metadata.Result, src metadata.Result, provider string, posterProvider *string) {
+	if dst.Title == "" {
+		dst.Title = src.Title
+	}
+	if dst.Overview == "" {
+		dst.Overview = src.Overview
+	}
+	if dst.Tagline == "" {
+		dst.Tagline = src.Tagline
+	}
+	if dst.OfficialRating == "" {
+		dst.OfficialRating = src.OfficialRating
+	}
+	if dst.Year == nil {
+		dst.Year = src.Year
+	}
+	if dst.PremiereDate == nil {
+		dst.PremiereDate = src.PremiereDate
+	}
+	if dst.CommunityRating == nil {
+		dst.CommunityRating = src.CommunityRating
+	}
+	if len(dst.Genres) == 0 {
+		dst.Genres = src.Genres
+	}
+	if len(dst.Studios) == 0 {
+		dst.Studios = src.Studios
+	}
+	if len(dst.People) == 0 {
+		dst.People = src.People
+	}
+	if dst.PosterURL == "" && src.PosterURL != "" {
+		dst.PosterURL = src.PosterURL
+		*posterProvider = provider
+	}
+	dst.ProviderIDs = mergeIDs(dst.ProviderIDs, src.ProviderIDs)
 }
 
 // mergeIDs overlays add onto base, returning a new map (base may be nil).

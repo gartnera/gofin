@@ -13,6 +13,8 @@ import (
 	"github.com/gartnera/gofin/internal/auth"
 	"github.com/gartnera/gofin/internal/db"
 	"github.com/gartnera/gofin/internal/discovery"
+	"github.com/gartnera/gofin/internal/metadata"
+	"github.com/gartnera/gofin/internal/metadata/jellyfin"
 	"github.com/gartnera/gofin/internal/metadata/tmdb"
 	"github.com/gartnera/gofin/internal/sample"
 	"github.com/gartnera/gofin/internal/scanner"
@@ -67,8 +69,18 @@ func serveCmd(loadCfg cfgLoader, openDB dbOpener) *cobra.Command {
 			// observes every change.
 			scOpts := []scanner.Option{scanner.WithChangeHook(hub.NotifyLibraryChanged)}
 			if cfg.Metadata.Enabled {
+				// Build the provider chain. A peer Jellyfin server is consulted
+				// first (it is local/curated, has no rate limit, and is the whole
+				// point of running gofin alongside it); TMDb fills any gaps.
+				var provs []metadata.Provider
+				if j := cfg.Metadata.Jellyfin; j != nil {
+					provs = append(provs, jellyfin.New(j.URL, j.APIKey))
+				}
+				if cfg.Metadata.TMDbToken != "" {
+					provs = append(provs, tmdb.New(cfg.Metadata.TMDbToken))
+				}
 				scOpts = append(scOpts,
-					scanner.WithMetadataProvider(tmdb.New(cfg.Metadata.TMDbToken)),
+					scanner.WithMetadataProvider(provs...),
 					scanner.WithImageCacheDir(cfg.Metadata.CacheDir),
 					scanner.WithMetadataTTL(time.Duration(cfg.Metadata.TTLDays)*24*time.Hour),
 				)
