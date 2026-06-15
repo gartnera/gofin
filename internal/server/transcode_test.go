@@ -136,6 +136,27 @@ func TestCopyOnlyModeRefusesVideoReencode(t *testing.T) {
 	}
 }
 
+func TestCopyOnlyModeStreamHandlerRejectsVideoReencode(t *testing.T) {
+	// Copy-only mode must be enforced at the stream layer, not just in
+	// PlaybackInfo: a hand-built/stale transcode URL that would re-encode video
+	// is rejected rather than quietly burning CPU on a forbidden encode.
+	env := buildMovieEnv(t, hevcProber{}, "ffmpeg", func(dir string) {
+		writeMedia(t, filepath.Join(dir, "Movie (2020).mkv"), "payload")
+	}, server.WithVideoReencode(false))
+	movieID := firstMovie(t, authedClient(env.srv.URL, env.token))
+
+	// VideoCodec=h264 asks for a video re-encode, which copy-only mode forbids.
+	url := env.srv.URL + "/Videos/" + movieID + "/stream.mp4?transcode=1&VideoCodec=h264&AudioCodec=aac&api_key=" + env.token
+	resp, err := http.Get(url)
+	if err != nil {
+		t.Fatalf("GET transcode: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("status = %d, want 403 (video re-encode forbidden)", resp.StatusCode)
+	}
+}
+
 func TestCopyOnlyModeStillTranscodesAudio(t *testing.T) {
 	// ...but an H.264+E-AC3 item still transcodes (video copied, audio re-encoded)
 	// even in copy-only mode, since no video re-encode is required.

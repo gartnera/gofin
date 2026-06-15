@@ -1,6 +1,13 @@
 package jellyfin
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/gartnera/gofin/ent"
+	"github.com/gartnera/gofin/ent/mediaitem"
+	"github.com/gartnera/gofin/internal/probe"
+	"github.com/google/uuid"
+)
 
 func TestContainsToken(t *testing.T) {
 	tests := []struct {
@@ -88,6 +95,37 @@ func TestPlanForProfileVideoReencodeWhenUnsupported(t *testing.T) {
 	}
 	if !plan.AudioCopy {
 		t.Error("aac audio should still be copied")
+	}
+}
+
+func audioItem(container, codec string) *ent.MediaItem {
+	return &ent.MediaItem{
+		ID:           uuid.New(),
+		Kind:         mediaitem.KindAudio,
+		Container:    container,
+		MediaStreams: []probe.Stream{{Type: "Audio", Codec: codec}},
+	}
+}
+
+func TestPlanForProfileAudioDirectPlayWhenSupported(t *testing.T) {
+	// A FLAC track on a client whose Audio profile lists flac must direct-play —
+	// regressions here force a needless (and lossy) re-encode to MP3.
+	p := &DeviceProfile{DirectPlayProfiles: []DirectPlayProfile{
+		{Type: "Audio", Container: "mp3,flac,aac,opus", AudioCodec: "mp3,flac,aac,opus"},
+	}}
+	if PlanForProfile(audioItem("flac", "flac"), p).Needed {
+		t.Error("flac on a flac-capable client should direct-play, not transcode")
+	}
+}
+
+func TestPlanForProfileAudioTranscodesUnsupported(t *testing.T) {
+	// An exotic codec the client can't play still transcodes (to MP3).
+	p := &DeviceProfile{DirectPlayProfiles: []DirectPlayProfile{
+		{Type: "Audio", Container: "mp3,aac", AudioCodec: "mp3,aac"},
+	}}
+	plan := PlanForProfile(audioItem("mka", "truehd"), p)
+	if !plan.Needed || !plan.IsAudio {
+		t.Errorf("unsupported audio should transcode, got %+v", plan)
 	}
 }
 

@@ -160,7 +160,7 @@ func PlanForProfile(it *ent.MediaItem, profile *DeviceProfile) TranscodePlan {
 			AudioCopy: hasAudio && profile.playsCodecInMP4("", acodec, false),
 		}
 	case api.MEDIATYPE_AUDIO:
-		acodec, _, _, hasAudio := videoAudioCodecs(it)
+		_, acodec, _, hasAudio := videoAudioCodecs(it)
 		if !hasAudio {
 			return TranscodePlan{}
 		}

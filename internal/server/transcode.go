@@ -87,6 +87,16 @@ func (s *Server) handleTranscode(w http.ResponseWriter, r *http.Request) {
 	}
 	plan := planFromRequest(r, it)
 
+	// Honor the copy-only policy at the stream layer too, not just when
+	// advertising in PlaybackInfo: a stale, cached, or hand-built transcode URL
+	// must not be able to trigger a video re-encode the config forbids. (In normal
+	// flow such a URL is never advertised in copy-only mode, so this only rejects
+	// out-of-band requests.)
+	if !s.allowVideoReencode && !plan.IsAudio && !plan.VideoCopy {
+		http.Error(w, "video transcoding is disabled", http.StatusForbidden)
+		return
+	}
+
 	contentType := "video/mp4"
 	if plan.IsAudio {
 		contentType = "audio/mpeg"
