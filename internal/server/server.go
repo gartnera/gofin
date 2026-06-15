@@ -116,6 +116,12 @@ func New(client *ent.Client, serverName string, opts ...Option) *Server {
 	if s.hub == nil {
 		s.hub = NewSocketHub()
 	}
+	if s.transcodeAvailable() {
+		// Warm the AAC-encoder detection (`ffmpeg -encoders`) off the request path
+		// so the first transcode doesn't pay for it. The sync.Once keeps this and
+		// any concurrent first request from probing twice.
+		go s.aacEncoderName()
+	}
 	s.routes()
 	return s
 }

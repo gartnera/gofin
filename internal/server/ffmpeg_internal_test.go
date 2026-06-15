@@ -10,6 +10,40 @@ import (
 // joined renders args as a single space-joined string for substring assertions.
 func joined(args []string) string { return strings.Join(args, " ") }
 
+func TestFFmpegArgsFlushPackets(t *testing.T) {
+	// Both pipelines flush the muxer per packet for prompt streaming start.
+	video := joined(ffmpegArgs("/m/x.mkv", jellyfin.TranscodePlan{Needed: true, VideoCopy: true, AudioCopy: false}, 0, "aac"))
+	if !strings.Contains(video, "-flush_packets 1") {
+		t.Errorf("video args missing -flush_packets 1: %s", video)
+	}
+	audio := joined(ffmpegArgs("/m/x.mka", jellyfin.TranscodePlan{IsAudio: true}, 0, "aac"))
+	if !strings.Contains(audio, "-flush_packets 1") {
+		t.Errorf("audio args missing -flush_packets 1: %s", audio)
+	}
+}
+
+func TestTailBufferBounded(t *testing.T) {
+	tb := &tailBuffer{max: 16}
+	// Write far more than the cap across many small writes; only the last 16
+	// bytes are retained and the backing array stays bounded.
+	for i := 0; i < 1000; i++ {
+		if _, err := tb.Write([]byte("0123456789")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := tb.String(); len(got) != 16 {
+		t.Fatalf("retained %d bytes, want 16", len(got))
+	}
+	if cap(tb.buf) > 64 { // generously bounded; must not grow with total input
+		t.Errorf("backing array grew to cap %d, expected it bounded near max", cap(tb.buf))
+	}
+	// A single write larger than max keeps only its tail.
+	tb.Write([]byte("ABCDEFGHIJKLMNOPQRSTUVWXYZ"))
+	if got := tb.String(); got != "KLMNOPQRSTUVWXYZ" {
+		t.Errorf("tail after big write = %q, want KLMNOPQRSTUVWXYZ", got)
+	}
+}
+
 func TestFFmpegArgsAudioRemuxCopiesVideo(t *testing.T) {
 	// E-AC3 audio, H.264 video: copy video, encode audio.
 	plan := jellyfin.TranscodePlan{VideoCopy: true, AudioCopy: false}

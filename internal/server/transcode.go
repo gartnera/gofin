@@ -7,12 +7,39 @@ import (
 	"net/http"
 	"os/exec"
 	"strconv"
-	"strings"
 
 	"github.com/gartnera/gofin/ent"
 	"github.com/gartnera/gofin/internal/jellyfin"
 	"github.com/sj14/jellyfin-go/api"
 )
+
+// stderrTailBytes caps how much ffmpeg stderr is retained for error logging.
+const stderrTailBytes = 8 << 10
+
+// tailBuffer is an io.Writer that retains only the most recent max bytes
+// written — enough to log the tail of a subprocess's stderr without growing
+// unbounded over a long-running transcode.
+type tailBuffer struct {
+	max int
+	buf []byte
+}
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	n := len(p)
+	if len(p) >= t.max {
+		t.buf = append(t.buf[:0], p[len(p)-t.max:]...)
+		return n, nil
+	}
+	if over := len(t.buf) + len(p) - t.max; over > 0 {
+		// Drop the oldest bytes, compacting in place so the backing array stays
+		// bounded rather than growing with each reslice.
+		t.buf = append(t.buf[:0], t.buf[over:]...)
+	}
+	t.buf = append(t.buf, p...)
+	return n, nil
+}
+
+func (t *tailBuffer) String() string { return string(t.buf) }
 
 // aacEncoderName returns the AAC encoder to use, detected once from `ffmpeg
 // -encoders` and cached. It mirrors Jellyfin's quality preference order — Apple
@@ -82,8 +109,8 @@ func (s *Server) handleTranscode(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "transcode error", http.StatusInternalServerError)
 		return
 	}
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
+	stderr := &tailBuffer{max: stderrTailBytes}
+	cmd.Stderr = stderr
 	if err := cmd.Start(); err != nil {
 		http.Error(w, "transcode error", http.StatusInternalServerError)
 		return
@@ -144,10 +171,13 @@ func ffmpegArgs(path string, plan jellyfin.TranscodePlan, startSecs float64, aac
 	args = append(args, "-i", path)
 
 	if plan.IsAudio {
-		// Audio-only: first audio stream -> MP3.
+		// Audio-only: first audio stream -> MP3. -flush_packets pushes each packet
+		// out of the muxer immediately instead of buffering, so playback starts
+		// promptly on a progressive stream.
 		args = append(args,
 			"-map", "0:a:0",
 			"-c:a", "libmp3lame", "-q:a", "2",
+			"-flush_packets", "1",
 			"-f", "mp3",
 			"pipe:1",
 		)
@@ -177,8 +207,11 @@ func ffmpegArgs(path string, plan jellyfin.TranscodePlan, startSecs float64, aac
 		args = append(args, "-c:a", aacEnc, "-ac", "2", "-b:a", "256k")
 	}
 	args = append(args,
-		// Fragmented MP4 so the file can be streamed before it is fully written.
+		// Fragmented MP4 so the file can be streamed before it is fully written;
+		// -flush_packets pushes bytes out of the muxer promptly so the init segment
+		// (and playback) reach the client without waiting for the AVIO buffer.
 		"-movflags", "+frag_keyframe+empty_moov+default_base_moof",
+		"-flush_packets", "1",
 		"-f", "mp4",
 		"pipe:1",
 	)

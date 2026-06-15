@@ -1,9 +1,11 @@
 # gofin
 
 A minimal, Jellyfin-API-compatible media server written in Go. It lets existing
-Jellyfin clients connect, authenticate, browse a library, and **direct play**
-video and audio. It is intentionally small: manual indexing, direct play only
-(no transcoding), and a SQLite-backed catalog.
+Jellyfin clients connect, authenticate, browse a library, and play video and
+audio — **direct play** when the client supports the source, with optional
+**on-the-fly transcoding** (via `ffmpeg`) for codecs/containers it can't.
+It is intentionally small: manual indexing, progressive (non-HLS) transcoding,
+and a SQLite-backed catalog.
 
 ## What's supported
 
