@@ -54,20 +54,36 @@ func TestFFmpegArgsSeekUsesInputSeek(t *testing.T) {
 	if args[ss+1] != "12.500" {
 		t.Errorf("seek value = %q, want 12.500", args[ss+1])
 	}
-	// -copyts keeps copied video and re-encoded audio on one origin (A/V sync),
-	// and must come after -i (it's an output-side option).
-	cp := indexOf(args, "-copyts")
-	if cp < 0 || cp < in {
-		t.Errorf("expected -copyts after -i for a seek, got %v", args)
+	// Copied video must seek without accurate-seek, else audio is trimmed to the
+	// exact target while video starts at its keyframe — and they desync. It's an
+	// input option (before -i).
+	na := indexOf(args, "-noaccurate_seek")
+	if na < 0 || na > in {
+		t.Errorf("expected -noaccurate_seek before -i for a copied-video seek, got %v", args)
+	}
+	// Output stays rebased to 0 (no -copyts): the client adds the seek offset, and
+	// a native <video> can't surface absolute timestamps anyway.
+	if strings.Contains(joined(args), "-copyts") {
+		t.Errorf("seek should not use -copyts: %v", args)
 	}
 }
 
-func TestFFmpegArgsNoSeekOmitsCopyts(t *testing.T) {
-	// From the top there's no offset to preserve; output rebases to 0 and the
-	// client adds no offset, so -copyts must be absent.
+func TestFFmpegArgsReencodeSeekKeepsAccurate(t *testing.T) {
+	// A re-encoded video is decoded in step with the audio, so accurate seek is
+	// safe and gives frame-aligned seeking — don't disable it.
+	plan := jellyfin.TranscodePlan{VideoCopy: false, AudioCopy: false}
+	if got := joined(ffmpegArgs("/m/x.mkv", plan, 30, "aac")); strings.Contains(got, "-noaccurate_seek") {
+		t.Errorf("re-encoded seek should keep accurate seek: %s", got)
+	}
+}
+
+func TestFFmpegArgsNoSeekOmitsSeekOptions(t *testing.T) {
 	plan := jellyfin.TranscodePlan{VideoCopy: true, AudioCopy: false}
-	if got := joined(ffmpegArgs("/m/x.mkv", plan, 0, "aac")); strings.Contains(got, "-copyts") {
-		t.Errorf("position 0 should omit -copyts: %s", got)
+	got := joined(ffmpegArgs("/m/x.mkv", plan, 0, "aac"))
+	for _, bad := range []string{"-ss", "-noaccurate_seek", "-copyts"} {
+		if strings.Contains(got, bad) {
+			t.Errorf("position 0 should omit %s: %s", bad, got)
+		}
 	}
 }
 

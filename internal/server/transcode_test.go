@@ -156,14 +156,8 @@ func TestPlaybackInfoSeekCarriesStartTimeTicks(t *testing.T) {
 	if len(pb.MediaSources) != 1 || !pb.MediaSources[0].SupportsTranscoding {
 		t.Fatalf("expected a transcoding source, got %+v", pb.MediaSources)
 	}
-	transcodeURL := pb.MediaSources[0].TranscodingUrl
-	if !strings.Contains(transcodeURL, "StartTimeTicks=50000000") {
-		t.Errorf("TranscodingUrl %q does not carry the seek position", transcodeURL)
-	}
-	// The seek stream uses -copyts; the client must be told to read absolute
-	// position (else it double-counts the offset and A/V appears desynced).
-	if !strings.Contains(strings.ToLower(transcodeURL), "copytimestamps=true") {
-		t.Errorf("TranscodingUrl %q missing CopyTimestamps=true", transcodeURL)
+	if !strings.Contains(pb.MediaSources[0].TranscodingUrl, "StartTimeTicks=50000000") {
+		t.Errorf("TranscodingUrl %q does not carry the seek position", pb.MediaSources[0].TranscodingUrl)
 	}
 }
 
@@ -203,8 +197,39 @@ func TestTranscodeStreamsPlayableMP4(t *testing.T) {
 		t.Fatal("no TranscodingUrl advertised")
 	}
 
-	// The TranscodingUrl is relative and already carries the api_key.
-	resp, err := http.Get(env.srv.URL + transcodeURL)
+	// Playback from the top.
+	expectTranscodedMP4(t, env.srv.URL+transcodeURL)
+
+	// And a seek: re-request PlaybackInfo with a start offset (0.5s into the 1s
+	// clip) like the web client does, then play the returned URL. This exercises
+	// the -ss / -noaccurate_seek / -copyts seek path against real ffmpeg, which
+	// would error if that flag combination were invalid.
+	body := strings.NewReader(`{"StartTimeTicks":5000000,"DeviceProfile":{}}`)
+	req, _ := http.NewRequest(http.MethodPost,
+		env.srv.URL+"/Items/"+movieID+"/PlaybackInfo?api_key="+env.token, body)
+	req.Header.Set("Content-Type", "application/json")
+	piResp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("seek PlaybackInfo: %v", err)
+	}
+	var pbSeek struct {
+		MediaSources []struct{ TranscodingUrl string }
+	}
+	if err := json.NewDecoder(piResp.Body).Decode(&pbSeek); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	piResp.Body.Close()
+	if !strings.Contains(pbSeek.MediaSources[0].TranscodingUrl, "StartTimeTicks=5000000") {
+		t.Fatalf("seek URL missing StartTimeTicks: %q", pbSeek.MediaSources[0].TranscodingUrl)
+	}
+	expectTranscodedMP4(t, env.srv.URL+pbSeek.MediaSources[0].TranscodingUrl)
+}
+
+// expectTranscodedMP4 GETs a transcode URL and asserts it streams a fragmented
+// MP4 (begins with an ftyp box), draining the body so ffmpeg finishes cleanly.
+func expectTranscodedMP4(t *testing.T, url string) {
+	t.Helper()
+	resp, err := http.Get(url)
 	if err != nil {
 		t.Fatalf("GET transcode: %v", err)
 	}
@@ -215,14 +240,12 @@ func TestTranscodeStreamsPlayableMP4(t *testing.T) {
 	if ct := resp.Header.Get("Content-Type"); ct != "video/mp4" {
 		t.Errorf("Content-Type = %q, want video/mp4", ct)
 	}
-	// Read enough to see the MP4 box structure: a fragmented MP4 begins with an
-	// ftyp box ("....ftyp" — size prefix then the type at bytes 4-8).
+	// A fragmented MP4 begins with an ftyp box (size prefix then "ftyp" at 4-8).
 	head := make([]byte, 12)
 	n, _ := io.ReadFull(resp.Body, head)
 	if n < 12 || string(head[4:8]) != "ftyp" {
 		t.Fatalf("output does not start with an MP4 ftyp box: %q", head[:n])
 	}
-	// Drain the rest so ffmpeg finishes and the request completes cleanly.
 	if _, err := io.Copy(io.Discard, resp.Body); err != nil {
 		t.Fatalf("draining transcode body: %v", err)
 	}

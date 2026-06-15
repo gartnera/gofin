@@ -151,18 +151,8 @@ func TestTranscodeURLCarriesStartTimeTicks(t *testing.T) {
 	if !strings.Contains(url, "StartTimeTicks=50000000") {
 		t.Errorf("URL %q missing StartTimeTicks", url)
 	}
-	// A seek stream carries absolute timestamps; the client must be told so it
-	// reads position from the stream instead of adding the offset (the case the
-	// client matches, lower-cased, is "copytimestamps=true").
-	if !strings.Contains(strings.ToLower(url), "copytimestamps=true") {
-		t.Errorf("seek URL %q missing CopyTimestamps=true", url)
-	}
 	// Position 0 (top of playback) keeps the URL clean.
-	got := TranscodeURL(it, "tok", 0)
-	if strings.Contains(got, "StartTimeTicks") {
+	if got := TranscodeURL(it, "tok", 0); strings.Contains(got, "StartTimeTicks") {
 		t.Errorf("URL at position 0 should omit StartTimeTicks: %q", got)
-	}
-	if strings.Contains(strings.ToLower(got), "copytimestamps") {
-		t.Errorf("URL at position 0 should omit CopyTimestamps: %q", got)
 	}
 }

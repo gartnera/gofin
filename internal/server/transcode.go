@@ -100,21 +100,25 @@ func (s *Server) handleTranscode(w http.ResponseWriter, r *http.Request) {
 // applies a fast input seek (for client-driven seeking on a progressive stream).
 // aacEnc is the AAC encoder to use when audio is re-encoded.
 func ffmpegArgs(path string, plan jellyfin.TranscodePlan, startSecs float64, aacEnc string) []string {
+	seeking := startSecs > 0
 	args := []string{"-nostdin", "-loglevel", "error"}
-	if startSecs > 0 {
+	if seeking {
 		args = append(args, "-ss", strconv.FormatFloat(startSecs, 'f', 3, 64))
+		// When the video is copied, disable accurate seek. The default decodes
+		// and discards up to the exact target for the *re-encoded* audio, but the
+		// copied video can only start at the keyframe at/before the target — so
+		// audio ends up ahead of video by up to one GOP (audible desync). With
+		// accurate seek off, both streams start at the same keyframe; ffmpeg then
+		// rebases both to zero by the same amount, so they stay in sync and the
+		// output still starts at 0 (the web client adds the seek offset itself —
+		// see the StartTimeTicks handling in PlaybackInfo). The seek lands up to a
+		// GOP early, which is inherent to stream copy. (A re-encoded video is
+		// decoded/discarded in step with the audio, so it keeps accurate seeking.)
+		if plan.VideoCopy && !plan.IsAudio {
+			args = append(args, "-noaccurate_seek")
+		}
 	}
 	args = append(args, "-i", path)
-	if startSecs > 0 {
-		// Preserve the source timestamps after an input seek. Without this,
-		// ffmpeg rebases each output stream to zero independently, so a copied
-		// video track (which starts at the keyframe at/before the seek) and a
-		// re-encoded audio track end up on different origins — audible A/V
-		// desync. With -copyts both keep their original (aligned) timestamps;
-		// the client is told via CopyTimestamps=true in the URL to read the
-		// absolute position instead of adding the seek offset itself.
-		args = append(args, "-copyts")
-	}
 
 	if plan.IsAudio {
 		// Audio-only: first audio stream -> MP3.
