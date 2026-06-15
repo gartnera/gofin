@@ -12,6 +12,7 @@ import (
 	"entgo.io/ent/dialect/sql/sqlgraph"
 	"entgo.io/ent/dialect/sql/sqljson"
 	"entgo.io/ent/schema/field"
+	"github.com/gartnera/gofin/ent/filesystemname"
 	"github.com/gartnera/gofin/ent/library"
 	"github.com/gartnera/gofin/ent/mediaitem"
 	"github.com/gartnera/gofin/ent/playstate"
@@ -597,6 +598,21 @@ func (_u *MediaItemUpdate) AddPlaystates(v ...*PlayState) *MediaItemUpdate {
 	return _u.AddPlaystateIDs(ids...)
 }
 
+// AddFilesystemNameIDs adds the "filesystem_names" edge to the FilesystemName entity by IDs.
+func (_u *MediaItemUpdate) AddFilesystemNameIDs(ids ...int) *MediaItemUpdate {
+	_u.mutation.AddFilesystemNameIDs(ids...)
+	return _u
+}
+
+// AddFilesystemNames adds the "filesystem_names" edges to the FilesystemName entity.
+func (_u *MediaItemUpdate) AddFilesystemNames(v ...*FilesystemName) *MediaItemUpdate {
+	ids := make([]int, len(v))
+	for i := range v {
+		ids[i] = v[i].ID
+	}
+	return _u.AddFilesystemNameIDs(ids...)
+}
+
 // Mutation returns the MediaItemMutation object of the builder.
 func (_u *MediaItemUpdate) Mutation() *MediaItemMutation {
 	return _u.mutation
@@ -654,6 +670,27 @@ func (_u *MediaItemUpdate) RemovePlaystates(v ...*PlayState) *MediaItemUpdate {
 		ids[i] = v[i].ID
 	}
 	return _u.RemovePlaystateIDs(ids...)
+}
+
+// ClearFilesystemNames clears all "filesystem_names" edges to the FilesystemName entity.
+func (_u *MediaItemUpdate) ClearFilesystemNames() *MediaItemUpdate {
+	_u.mutation.ClearFilesystemNames()
+	return _u
+}
+
+// RemoveFilesystemNameIDs removes the "filesystem_names" edge to FilesystemName entities by IDs.
+func (_u *MediaItemUpdate) RemoveFilesystemNameIDs(ids ...int) *MediaItemUpdate {
+	_u.mutation.RemoveFilesystemNameIDs(ids...)
+	return _u
+}
+
+// RemoveFilesystemNames removes "filesystem_names" edges to FilesystemName entities.
+func (_u *MediaItemUpdate) RemoveFilesystemNames(v ...*FilesystemName) *MediaItemUpdate {
+	ids := make([]int, len(v))
+	for i := range v {
+		ids[i] = v[i].ID
+	}
+	return _u.RemoveFilesystemNameIDs(ids...)
 }
 
 // Save executes the query and returns the number of nodes affected by the update operation.
@@ -1020,6 +1057,51 @@ func (_u *MediaItemUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 			Bidi:    false,
 			Target: &sqlgraph.EdgeTarget{
 				IDSpec: sqlgraph.NewFieldSpec(playstate.FieldID, field.TypeUUID),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Add = append(_spec.Edges.Add, edge)
+	}
+	if _u.mutation.FilesystemNamesCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   mediaitem.FilesystemNamesTable,
+			Columns: []string{mediaitem.FilesystemNamesColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(filesystemname.FieldID, field.TypeInt),
+			},
+		}
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := _u.mutation.RemovedFilesystemNamesIDs(); len(nodes) > 0 && !_u.mutation.FilesystemNamesCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   mediaitem.FilesystemNamesTable,
+			Columns: []string{mediaitem.FilesystemNamesColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(filesystemname.FieldID, field.TypeInt),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := _u.mutation.FilesystemNamesIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   mediaitem.FilesystemNamesTable,
+			Columns: []string{mediaitem.FilesystemNamesColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(filesystemname.FieldID, field.TypeInt),
 			},
 		}
 		for _, k := range nodes {
@@ -1609,6 +1691,21 @@ func (_u *MediaItemUpdateOne) AddPlaystates(v ...*PlayState) *MediaItemUpdateOne
 	return _u.AddPlaystateIDs(ids...)
 }
 
+// AddFilesystemNameIDs adds the "filesystem_names" edge to the FilesystemName entity by IDs.
+func (_u *MediaItemUpdateOne) AddFilesystemNameIDs(ids ...int) *MediaItemUpdateOne {
+	_u.mutation.AddFilesystemNameIDs(ids...)
+	return _u
+}
+
+// AddFilesystemNames adds the "filesystem_names" edges to the FilesystemName entity.
+func (_u *MediaItemUpdateOne) AddFilesystemNames(v ...*FilesystemName) *MediaItemUpdateOne {
+	ids := make([]int, len(v))
+	for i := range v {
+		ids[i] = v[i].ID
+	}
+	return _u.AddFilesystemNameIDs(ids...)
+}
+
 // Mutation returns the MediaItemMutation object of the builder.
 func (_u *MediaItemUpdateOne) Mutation() *MediaItemMutation {
 	return _u.mutation
@@ -1666,6 +1763,27 @@ func (_u *MediaItemUpdateOne) RemovePlaystates(v ...*PlayState) *MediaItemUpdate
 		ids[i] = v[i].ID
 	}
 	return _u.RemovePlaystateIDs(ids...)
+}
+
+// ClearFilesystemNames clears all "filesystem_names" edges to the FilesystemName entity.
+func (_u *MediaItemUpdateOne) ClearFilesystemNames() *MediaItemUpdateOne {
+	_u.mutation.ClearFilesystemNames()
+	return _u
+}
+
+// RemoveFilesystemNameIDs removes the "filesystem_names" edge to FilesystemName entities by IDs.
+func (_u *MediaItemUpdateOne) RemoveFilesystemNameIDs(ids ...int) *MediaItemUpdateOne {
+	_u.mutation.RemoveFilesystemNameIDs(ids...)
+	return _u
+}
+
+// RemoveFilesystemNames removes "filesystem_names" edges to FilesystemName entities.
+func (_u *MediaItemUpdateOne) RemoveFilesystemNames(v ...*FilesystemName) *MediaItemUpdateOne {
+	ids := make([]int, len(v))
+	for i := range v {
+		ids[i] = v[i].ID
+	}
+	return _u.RemoveFilesystemNameIDs(ids...)
 }
 
 // Where appends a list predicates to the MediaItemUpdate builder.
@@ -2062,6 +2180,51 @@ func (_u *MediaItemUpdateOne) sqlSave(ctx context.Context) (_node *MediaItem, er
 			Bidi:    false,
 			Target: &sqlgraph.EdgeTarget{
 				IDSpec: sqlgraph.NewFieldSpec(playstate.FieldID, field.TypeUUID),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Add = append(_spec.Edges.Add, edge)
+	}
+	if _u.mutation.FilesystemNamesCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   mediaitem.FilesystemNamesTable,
+			Columns: []string{mediaitem.FilesystemNamesColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(filesystemname.FieldID, field.TypeInt),
+			},
+		}
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := _u.mutation.RemovedFilesystemNamesIDs(); len(nodes) > 0 && !_u.mutation.FilesystemNamesCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   mediaitem.FilesystemNamesTable,
+			Columns: []string{mediaitem.FilesystemNamesColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(filesystemname.FieldID, field.TypeInt),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := _u.mutation.FilesystemNamesIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   mediaitem.FilesystemNamesTable,
+			Columns: []string{mediaitem.FilesystemNamesColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(filesystemname.FieldID, field.TypeInt),
 			},
 		}
 		for _, k := range nodes {

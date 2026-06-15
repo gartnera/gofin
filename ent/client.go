@@ -17,6 +17,7 @@ import (
 	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/sqlgraph"
 	"github.com/gartnera/gofin/ent/accesstoken"
+	"github.com/gartnera/gofin/ent/filesystemname"
 	"github.com/gartnera/gofin/ent/library"
 	"github.com/gartnera/gofin/ent/mediaitem"
 	"github.com/gartnera/gofin/ent/metadatacache"
@@ -31,6 +32,8 @@ type Client struct {
 	Schema *migrate.Schema
 	// AccessToken is the client for interacting with the AccessToken builders.
 	AccessToken *AccessTokenClient
+	// FilesystemName is the client for interacting with the FilesystemName builders.
+	FilesystemName *FilesystemNameClient
 	// Library is the client for interacting with the Library builders.
 	Library *LibraryClient
 	// MediaItem is the client for interacting with the MediaItem builders.
@@ -53,6 +56,7 @@ func NewClient(opts ...Option) *Client {
 func (c *Client) init() {
 	c.Schema = migrate.NewSchema(c.driver)
 	c.AccessToken = NewAccessTokenClient(c.config)
+	c.FilesystemName = NewFilesystemNameClient(c.config)
 	c.Library = NewLibraryClient(c.config)
 	c.MediaItem = NewMediaItemClient(c.config)
 	c.MetadataCache = NewMetadataCacheClient(c.config)
@@ -148,14 +152,15 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 	cfg := c.config
 	cfg.driver = tx
 	return &Tx{
-		ctx:           ctx,
-		config:        cfg,
-		AccessToken:   NewAccessTokenClient(cfg),
-		Library:       NewLibraryClient(cfg),
-		MediaItem:     NewMediaItemClient(cfg),
-		MetadataCache: NewMetadataCacheClient(cfg),
-		PlayState:     NewPlayStateClient(cfg),
-		User:          NewUserClient(cfg),
+		ctx:            ctx,
+		config:         cfg,
+		AccessToken:    NewAccessTokenClient(cfg),
+		FilesystemName: NewFilesystemNameClient(cfg),
+		Library:        NewLibraryClient(cfg),
+		MediaItem:      NewMediaItemClient(cfg),
+		MetadataCache:  NewMetadataCacheClient(cfg),
+		PlayState:      NewPlayStateClient(cfg),
+		User:           NewUserClient(cfg),
 	}, nil
 }
 
@@ -173,14 +178,15 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 	cfg := c.config
 	cfg.driver = &txDriver{tx: tx, drv: c.driver}
 	return &Tx{
-		ctx:           ctx,
-		config:        cfg,
-		AccessToken:   NewAccessTokenClient(cfg),
-		Library:       NewLibraryClient(cfg),
-		MediaItem:     NewMediaItemClient(cfg),
-		MetadataCache: NewMetadataCacheClient(cfg),
-		PlayState:     NewPlayStateClient(cfg),
-		User:          NewUserClient(cfg),
+		ctx:            ctx,
+		config:         cfg,
+		AccessToken:    NewAccessTokenClient(cfg),
+		FilesystemName: NewFilesystemNameClient(cfg),
+		Library:        NewLibraryClient(cfg),
+		MediaItem:      NewMediaItemClient(cfg),
+		MetadataCache:  NewMetadataCacheClient(cfg),
+		PlayState:      NewPlayStateClient(cfg),
+		User:           NewUserClient(cfg),
 	}, nil
 }
 
@@ -210,7 +216,8 @@ func (c *Client) Close() error {
 // In order to add hooks to a specific client, call: `client.Node.Use(...)`.
 func (c *Client) Use(hooks ...Hook) {
 	for _, n := range []interface{ Use(...Hook) }{
-		c.AccessToken, c.Library, c.MediaItem, c.MetadataCache, c.PlayState, c.User,
+		c.AccessToken, c.FilesystemName, c.Library, c.MediaItem, c.MetadataCache,
+		c.PlayState, c.User,
 	} {
 		n.Use(hooks...)
 	}
@@ -220,7 +227,8 @@ func (c *Client) Use(hooks ...Hook) {
 // In order to add interceptors to a specific client, call: `client.Node.Intercept(...)`.
 func (c *Client) Intercept(interceptors ...Interceptor) {
 	for _, n := range []interface{ Intercept(...Interceptor) }{
-		c.AccessToken, c.Library, c.MediaItem, c.MetadataCache, c.PlayState, c.User,
+		c.AccessToken, c.FilesystemName, c.Library, c.MediaItem, c.MetadataCache,
+		c.PlayState, c.User,
 	} {
 		n.Intercept(interceptors...)
 	}
@@ -231,6 +239,8 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 	switch m := m.(type) {
 	case *AccessTokenMutation:
 		return c.AccessToken.mutate(ctx, m)
+	case *FilesystemNameMutation:
+		return c.FilesystemName.mutate(ctx, m)
 	case *LibraryMutation:
 		return c.Library.mutate(ctx, m)
 	case *MediaItemMutation:
@@ -392,6 +402,155 @@ func (c *AccessTokenClient) mutate(ctx context.Context, m *AccessTokenMutation) 
 		return (&AccessTokenDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
 	default:
 		return nil, fmt.Errorf("ent: unknown AccessToken mutation op: %q", m.Op())
+	}
+}
+
+// FilesystemNameClient is a client for the FilesystemName schema.
+type FilesystemNameClient struct {
+	config
+}
+
+// NewFilesystemNameClient returns a client for the FilesystemName from the given config.
+func NewFilesystemNameClient(c config) *FilesystemNameClient {
+	return &FilesystemNameClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `filesystemname.Hooks(f(g(h())))`.
+func (c *FilesystemNameClient) Use(hooks ...Hook) {
+	c.hooks.FilesystemName = append(c.hooks.FilesystemName, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `filesystemname.Intercept(f(g(h())))`.
+func (c *FilesystemNameClient) Intercept(interceptors ...Interceptor) {
+	c.inters.FilesystemName = append(c.inters.FilesystemName, interceptors...)
+}
+
+// Create returns a builder for creating a FilesystemName entity.
+func (c *FilesystemNameClient) Create() *FilesystemNameCreate {
+	mutation := newFilesystemNameMutation(c.config, OpCreate)
+	return &FilesystemNameCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of FilesystemName entities.
+func (c *FilesystemNameClient) CreateBulk(builders ...*FilesystemNameCreate) *FilesystemNameCreateBulk {
+	return &FilesystemNameCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *FilesystemNameClient) MapCreateBulk(slice any, setFunc func(*FilesystemNameCreate, int)) *FilesystemNameCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &FilesystemNameCreateBulk{err: fmt.Errorf("calling to FilesystemNameClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*FilesystemNameCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &FilesystemNameCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for FilesystemName.
+func (c *FilesystemNameClient) Update() *FilesystemNameUpdate {
+	mutation := newFilesystemNameMutation(c.config, OpUpdate)
+	return &FilesystemNameUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *FilesystemNameClient) UpdateOne(_m *FilesystemName) *FilesystemNameUpdateOne {
+	mutation := newFilesystemNameMutation(c.config, OpUpdateOne, withFilesystemName(_m))
+	return &FilesystemNameUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *FilesystemNameClient) UpdateOneID(id int) *FilesystemNameUpdateOne {
+	mutation := newFilesystemNameMutation(c.config, OpUpdateOne, withFilesystemNameID(id))
+	return &FilesystemNameUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for FilesystemName.
+func (c *FilesystemNameClient) Delete() *FilesystemNameDelete {
+	mutation := newFilesystemNameMutation(c.config, OpDelete)
+	return &FilesystemNameDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *FilesystemNameClient) DeleteOne(_m *FilesystemName) *FilesystemNameDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *FilesystemNameClient) DeleteOneID(id int) *FilesystemNameDeleteOne {
+	builder := c.Delete().Where(filesystemname.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &FilesystemNameDeleteOne{builder}
+}
+
+// Query returns a query builder for FilesystemName.
+func (c *FilesystemNameClient) Query() *FilesystemNameQuery {
+	return &FilesystemNameQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeFilesystemName},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a FilesystemName entity by its id.
+func (c *FilesystemNameClient) Get(ctx context.Context, id int) (*FilesystemName, error) {
+	return c.Query().Where(filesystemname.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *FilesystemNameClient) GetX(ctx context.Context, id int) *FilesystemName {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// QueryOwner queries the owner edge of a FilesystemName.
+func (c *FilesystemNameClient) QueryOwner(_m *FilesystemName) *MediaItemQuery {
+	query := (&MediaItemClient{config: c.config}).Query()
+	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
+		id := _m.ID
+		step := sqlgraph.NewStep(
+			sqlgraph.From(filesystemname.Table, filesystemname.FieldID, id),
+			sqlgraph.To(mediaitem.Table, mediaitem.FieldID),
+			sqlgraph.Edge(sqlgraph.M2O, true, filesystemname.OwnerTable, filesystemname.OwnerColumn),
+		)
+		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
+		return fromV, nil
+	}
+	return query
+}
+
+// Hooks returns the client hooks.
+func (c *FilesystemNameClient) Hooks() []Hook {
+	return c.hooks.FilesystemName
+}
+
+// Interceptors returns the client interceptors.
+func (c *FilesystemNameClient) Interceptors() []Interceptor {
+	return c.inters.FilesystemName
+}
+
+func (c *FilesystemNameClient) mutate(ctx context.Context, m *FilesystemNameMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&FilesystemNameCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&FilesystemNameUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&FilesystemNameUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&FilesystemNameDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown FilesystemName mutation op: %q", m.Op())
 	}
 }
 
@@ -709,6 +868,22 @@ func (c *MediaItemClient) QueryPlaystates(_m *MediaItem) *PlayStateQuery {
 			sqlgraph.From(mediaitem.Table, mediaitem.FieldID, id),
 			sqlgraph.To(playstate.Table, playstate.FieldID),
 			sqlgraph.Edge(sqlgraph.O2M, false, mediaitem.PlaystatesTable, mediaitem.PlaystatesColumn),
+		)
+		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
+		return fromV, nil
+	}
+	return query
+}
+
+// QueryFilesystemNames queries the filesystem_names edge of a MediaItem.
+func (c *MediaItemClient) QueryFilesystemNames(_m *MediaItem) *FilesystemNameQuery {
+	query := (&FilesystemNameClient{config: c.config}).Query()
+	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
+		id := _m.ID
+		step := sqlgraph.NewStep(
+			sqlgraph.From(mediaitem.Table, mediaitem.FieldID, id),
+			sqlgraph.To(filesystemname.Table, filesystemname.FieldID),
+			sqlgraph.Edge(sqlgraph.O2M, false, mediaitem.FilesystemNamesTable, mediaitem.FilesystemNamesColumn),
 		)
 		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
 		return fromV, nil
@@ -1207,10 +1382,11 @@ func (c *UserClient) mutate(ctx context.Context, m *UserMutation) (Value, error)
 // hooks and interceptors per client, for fast access.
 type (
 	hooks struct {
-		AccessToken, Library, MediaItem, MetadataCache, PlayState, User []ent.Hook
+		AccessToken, FilesystemName, Library, MediaItem, MetadataCache, PlayState,
+		User []ent.Hook
 	}
 	inters struct {
-		AccessToken, Library, MediaItem, MetadataCache, PlayState,
+		AccessToken, FilesystemName, Library, MediaItem, MetadataCache, PlayState,
 		User []ent.Interceptor
 	}
 )

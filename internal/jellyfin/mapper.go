@@ -162,6 +162,25 @@ func MapItem(it *ent.MediaItem, serverID string, ps *ent.PlayState) api.BaseItem
 	case mediaitem.KindEpisode:
 		if series := seriesOf(it); series != nil {
 			dto.SetSeriesId(FormatID(series.ID))
+			dto.SetSeriesName(series.Name)
+			if series.ImagePath != "" {
+				dto.SetSeriesPrimaryImageTag(FormatID(series.ID))
+			}
+		}
+		// The episode's direct parent is its Season; the web client keys season
+		// navigation and episode grouping off SeasonId/SeasonName.
+		if season := it.Edges.Parent; season != nil && season.Kind == mediaitem.KindSeason {
+			dto.SetSeasonId(FormatID(season.ID))
+			dto.SetSeasonName(season.Name)
+		}
+	case mediaitem.KindSeason:
+		// The season-detail page calls getEpisodes(item.SeriesId, {seasonId:
+		// item.Id}); without a SeriesId it requests /Shows/undefined/Episodes and
+		// renders no episodes at all. (ParentId is set above but the client uses
+		// SeriesId here specifically.)
+		if series := seriesOf(it); series != nil {
+			dto.SetSeriesId(FormatID(series.ID))
+			dto.SetSeriesName(series.Name)
 			if series.ImagePath != "" {
 				dto.SetSeriesPrimaryImageTag(FormatID(series.ID))
 			}

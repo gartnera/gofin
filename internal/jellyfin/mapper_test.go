@@ -248,6 +248,50 @@ func TestMapItemEpisodeInheritsSeriesPoster(t *testing.T) {
 	}
 }
 
+// TestMapItemSeasonCarriesSeriesId guards the field jellyfin-web's season page
+// needs: it calls getEpisodes(season.SeriesId, {seasonId: season.Id}), so a
+// Season DTO with no SeriesId makes the client request /Shows/undefined/Episodes
+// and render no episodes at all.
+func TestMapItemSeasonCarriesSeriesId(t *testing.T) {
+	series := &ent.MediaItem{ID: uuid.New(), Kind: mediaitem.KindSeries, Name: "Breaking Bad"}
+	season := &ent.MediaItem{ID: uuid.New(), Kind: mediaitem.KindSeason, Name: "Season 1"}
+	season.Edges.Parent = series
+
+	dto := MapItem(season, "srv", nil)
+
+	if dto.GetSeriesId() != FormatID(series.ID) {
+		t.Errorf("SeriesId = %q, want %q", dto.GetSeriesId(), FormatID(series.ID))
+	}
+	if dto.GetSeriesName() != "Breaking Bad" {
+		t.Errorf("SeriesName = %q, want %q", dto.GetSeriesName(), "Breaking Bad")
+	}
+}
+
+// TestMapItemEpisodeCarriesSeasonAndSeriesNav checks the episode DTO carries the
+// season/series identity the web client groups and labels episodes by.
+func TestMapItemEpisodeCarriesSeasonAndSeriesNav(t *testing.T) {
+	series := &ent.MediaItem{ID: uuid.New(), Kind: mediaitem.KindSeries, Name: "Breaking Bad"}
+	season := &ent.MediaItem{ID: uuid.New(), Kind: mediaitem.KindSeason, Name: "Season 1"}
+	season.Edges.Parent = series
+	episode := &ent.MediaItem{ID: uuid.New(), Kind: mediaitem.KindEpisode, Name: "Pilot", Path: "/tv/x.mkv"}
+	episode.Edges.Parent = season
+
+	dto := MapItem(episode, "srv", nil)
+
+	if dto.GetSeriesId() != FormatID(series.ID) {
+		t.Errorf("SeriesId = %q, want %q", dto.GetSeriesId(), FormatID(series.ID))
+	}
+	if dto.GetSeriesName() != "Breaking Bad" {
+		t.Errorf("SeriesName = %q, want %q", dto.GetSeriesName(), "Breaking Bad")
+	}
+	if dto.GetSeasonId() != FormatID(season.ID) {
+		t.Errorf("SeasonId = %q, want %q", dto.GetSeasonId(), FormatID(season.ID))
+	}
+	if dto.GetSeasonName() != "Season 1" {
+		t.Errorf("SeasonName = %q, want %q", dto.GetSeasonName(), "Season 1")
+	}
+}
+
 func TestMapItemTrackInheritsAlbumCover(t *testing.T) {
 	album := &ent.MediaItem{ID: uuid.New(), Kind: mediaitem.KindMusicAlbum, Name: "First Light", ImagePath: "/music/Echo Hill/First Light/cover.jpg"}
 	track := &ent.MediaItem{ID: uuid.New(), Kind: mediaitem.KindAudio, Name: "Sunrise", Path: "/music/x.opus"}

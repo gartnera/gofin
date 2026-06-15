@@ -13,6 +13,7 @@ import (
 	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/sqlgraph"
 	"github.com/gartnera/gofin/ent/accesstoken"
+	"github.com/gartnera/gofin/ent/filesystemname"
 	"github.com/gartnera/gofin/ent/library"
 	"github.com/gartnera/gofin/ent/mediaitem"
 	"github.com/gartnera/gofin/ent/metadatacache"
@@ -78,12 +79,13 @@ var (
 func checkColumn(t, c string) error {
 	initCheck.Do(func() {
 		columnCheck = sql.NewColumnCheck(map[string]func(string) bool{
-			accesstoken.Table:   accesstoken.ValidColumn,
-			library.Table:       library.ValidColumn,
-			mediaitem.Table:     mediaitem.ValidColumn,
-			metadatacache.Table: metadatacache.ValidColumn,
-			playstate.Table:     playstate.ValidColumn,
-			user.Table:          user.ValidColumn,
+			accesstoken.Table:    accesstoken.ValidColumn,
+			filesystemname.Table: filesystemname.ValidColumn,
+			library.Table:        library.ValidColumn,
+			mediaitem.Table:      mediaitem.ValidColumn,
+			metadatacache.Table:  metadatacache.ValidColumn,
+			playstate.Table:      playstate.ValidColumn,
+			user.Table:           user.ValidColumn,
 		})
 	})
 	return columnCheck(t, c)

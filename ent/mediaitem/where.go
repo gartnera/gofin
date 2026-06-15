@@ -1393,6 +1393,29 @@ func HasPlaystatesWith(preds ...predicate.PlayState) predicate.MediaItem {
 	})
 }
 
+// HasFilesystemNames applies the HasEdge predicate on the "filesystem_names" edge.
+func HasFilesystemNames() predicate.MediaItem {
+	return predicate.MediaItem(func(s *sql.Selector) {
+		step := sqlgraph.NewStep(
+			sqlgraph.From(Table, FieldID),
+			sqlgraph.Edge(sqlgraph.O2M, false, FilesystemNamesTable, FilesystemNamesColumn),
+		)
+		sqlgraph.HasNeighbors(s, step)
+	})
+}
+
+// HasFilesystemNamesWith applies the HasEdge predicate on the "filesystem_names" edge with a given conditions (other predicates).
+func HasFilesystemNamesWith(preds ...predicate.FilesystemName) predicate.MediaItem {
+	return predicate.MediaItem(func(s *sql.Selector) {
+		step := newFilesystemNamesStep()
+		sqlgraph.HasNeighborsWith(s, step, func(s *sql.Selector) {
+			for _, p := range preds {
+				p(s)
+			}
+		})
+	})
+}
+
 // And groups predicates with the AND operator between them.
 func And(predicates ...predicate.MediaItem) predicate.MediaItem {
 	return predicate.MediaItem(sql.AndPredicates(predicates...))

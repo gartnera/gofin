@@ -21,6 +21,18 @@ func (f AccessTokenFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value,
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.AccessTokenMutation", m)
 }
 
+// The FilesystemNameFunc type is an adapter to allow the use of ordinary
+// function as FilesystemName mutator.
+type FilesystemNameFunc func(context.Context, *ent.FilesystemNameMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f FilesystemNameFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.FilesystemNameMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.FilesystemNameMutation", m)
+}
+
 // The LibraryFunc type is an adapter to allow the use of ordinary
 // function as Library mutator.
 type LibraryFunc func(context.Context, *ent.LibraryMutation) (ent.Value, error)

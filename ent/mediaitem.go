@@ -95,9 +95,11 @@ type MediaItemEdges struct {
 	Children []*MediaItem `json:"children,omitempty"`
 	// Playstates holds the value of the playstates edge.
 	Playstates []*PlayState `json:"playstates,omitempty"`
+	// FilesystemNames holds the value of the filesystem_names edge.
+	FilesystemNames []*FilesystemName `json:"filesystem_names,omitempty"`
 	// loadedTypes holds the information for reporting if a
 	// type was loaded (or requested) in eager-loading or not.
-	loadedTypes [4]bool
+	loadedTypes [5]bool
 }
 
 // LibraryOrErr returns the Library value or an error if the edge
@@ -138,6 +140,15 @@ func (e MediaItemEdges) PlaystatesOrErr() ([]*PlayState, error) {
 		return e.Playstates, nil
 	}
 	return nil, &NotLoadedError{edge: "playstates"}
+}
+
+// FilesystemNamesOrErr returns the FilesystemNames value or an error if the edge
+// was not loaded in eager-loading.
+func (e MediaItemEdges) FilesystemNamesOrErr() ([]*FilesystemName, error) {
+	if e.loadedTypes[4] {
+		return e.FilesystemNames, nil
+	}
+	return nil, &NotLoadedError{edge: "filesystem_names"}
 }
 
 // scanValues returns the types for scanning values from sql.Rows.
@@ -410,6 +421,11 @@ func (_m *MediaItem) QueryChildren() *MediaItemQuery {
 // QueryPlaystates queries the "playstates" edge of the MediaItem entity.
 func (_m *MediaItem) QueryPlaystates() *PlayStateQuery {
 	return NewMediaItemClient(_m.config).QueryPlaystates(_m)
+}
+
+// QueryFilesystemNames queries the "filesystem_names" edge of the MediaItem entity.
+func (_m *MediaItem) QueryFilesystemNames() *FilesystemNameQuery {
+	return NewMediaItemClient(_m.config).QueryFilesystemNames(_m)
 }
 
 // Update returns a builder for updating this MediaItem.

@@ -2,6 +2,7 @@ package schema
 
 import (
 	"entgo.io/ent"
+	"entgo.io/ent/dialect/entsql"
 	"entgo.io/ent/schema/edge"
 	"entgo.io/ent/schema/field"
 	"entgo.io/ent/schema/index"
@@ -122,6 +123,15 @@ func (MediaItem) Edges() []ent.Edge {
 			From("parent").
 			Unique(),
 		edge.To("playstates", PlayState.Type),
+		// filesystem_names are the normalized on-disk name aliases a folder
+		// (Series/Season/Artist/Album) has been indexed under — the stable
+		// identity findOrCreateFolder matches on, decoupled from the display
+		// `name` (which remote enrichment may rewrite to an official title). A
+		// child table rather than a JSON column so the match is a direct, indexed
+		// lookup at any library size. Cascades on delete so pruning a folder drops
+		// its aliases.
+		edge.To("filesystem_names", FilesystemName.Type).
+			Annotations(entsql.OnDelete(entsql.Cascade)),
 	}
 }
 

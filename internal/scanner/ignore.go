@@ -13,6 +13,56 @@ import (
 // gitignore-style patterns relative to the directory that contains it.
 const ignoreFileName = ".ignore"
 
+// defaultIgnoredDirs are directory names Jellyfin excludes from media
+// resolution by default, independent of any .ignore file: release "extras"
+// folders (sample clips, trailers, featurettes, …) and tool/metadata folders.
+// Indexing these mis-files a one-minute sample clip as the real episode and, via
+// its differently-cased filename, spawns a duplicate Series. Matching is
+// case-insensitive on the exact directory base name.
+var defaultIgnoredDirs = map[string]bool{
+	"sample":            true,
+	"samples":           true,
+	"trailer":           true,
+	"trailers":          true,
+	"extras":            true,
+	"featurettes":       true,
+	"behind the scenes": true,
+	"deleted scenes":    true,
+	"interviews":        true,
+	"scenes":            true,
+	"shorts":            true,
+	"clips":             true,
+	"extrafanart":       true,
+	"extrathumbs":       true,
+	"metadata":          true,
+	".actors":           true,
+	".appledouble":      true,
+}
+
+// isDefaultIgnoredDir reports whether a directory base name is one Jellyfin
+// excludes by default (see defaultIgnoredDirs).
+func isDefaultIgnoredDir(name string) bool {
+	return defaultIgnoredDirs[strings.ToLower(name)]
+}
+
+// isSampleFile reports whether a media file's name marks it as a throwaway
+// sample clip (e.g. "Movie.2024.1080p.sample.mkv", "Show-sample.mkv", or a bare
+// "sample.mkv"). Jellyfin excludes these so the short sample isn't indexed as
+// the real item. The check requires "sample" to be a trailing, separator-
+// delimited token so a legitimate title ending in other words isn't caught.
+func isSampleFile(name string) bool {
+	stem := strings.ToLower(strings.TrimSuffix(name, filepath.Ext(name)))
+	if stem == "sample" {
+		return true
+	}
+	for _, sep := range []string{".", "-", "_", " "} {
+		if strings.HasSuffix(stem, sep+"sample") {
+			return true
+		}
+	}
+	return false
+}
+
 // ignoreMatcher is a compiled .ignore file scoped to the directory it lives in.
 type ignoreMatcher struct {
 	root string

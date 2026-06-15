@@ -9,6 +9,9 @@ import (
 // AccessToken is the predicate function for accesstoken builders.
 type AccessToken func(*sql.Selector)
 
+// FilesystemName is the predicate function for filesystemname builders.
+type FilesystemName func(*sql.Selector)
+
 // Library is the predicate function for library builders.
 type Library func(*sql.Selector)
 

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gartnera/gofin/ent"
+	"github.com/gartnera/gofin/ent/filesystemname"
 	"github.com/gartnera/gofin/ent/mediaitem"
 	"github.com/gartnera/gofin/ent/metadatacache"
 	"github.com/gartnera/gofin/internal/metadata"
@@ -258,6 +259,20 @@ func (s *Scanner) applyRemote(ctx context.Context, id uuid.UUID, res metadata.Re
 	}
 
 	upd := it.Update()
+	// Promote the provider's official title to the display name — but only while
+	// the current name is still the filesystem-derived one. A name set by a local
+	// NFO or a user edit (which also locks it) is not the filesystem name, so this
+	// never clobbers a deliberate title. The on-disk identity (folder aliases /
+	// the file path) is untouched, so rescans still resolve the item.
+	if res.Title != "" && !metaLocked(it, "Name") && !strings.EqualFold(it.Name, res.Title) {
+		derived, err := s.nameIsFilesystemDerived(ctx, it)
+		if err != nil {
+			return
+		}
+		if derived {
+			upd.SetName(res.Title).SetSortName(sortKey(res.Title))
+		}
+	}
 	if it.Overview == "" && res.Overview != "" && !metaLocked(it, "Overview") {
 		upd.SetOverview(res.Overview)
 	}
@@ -295,6 +310,25 @@ func (s *Scanner) applyRemote(ctx context.Context, id uuid.UUID, res metadata.Re
 	}
 	upd.SetMetadataSyncedAt(time.Now())
 	_ = upd.Exec(ctx)
+}
+
+// nameIsFilesystemDerived reports whether an item's current display name is
+// still the one derived from the filesystem (as opposed to a local NFO title or
+// a user edit), which is the precondition for letting remote enrichment promote
+// the official title. Folder-backed items (Series/Season/…) carry explicit
+// FilesystemName aliases; path-backed Movies have none, so their name is
+// compared against the title freshly parsed from the file path.
+func (s *Scanner) nameIsFilesystemDerived(ctx context.Context, it *ent.MediaItem) (bool, error) {
+	folded := folderNameKey(it.Name)
+	if ok, err := it.QueryFilesystemNames().Where(filesystemname.NameEQ(folded)).Exist(ctx); err != nil {
+		return false, err
+	} else if ok {
+		return true, nil
+	}
+	if it.Kind == mediaitem.KindMovie && it.Path != "" {
+		return folded == folderNameKey(ParseMovie(it.Path).Title), nil
+	}
+	return false, nil
 }
 
 func (s *Scanner) markSynced(ctx context.Context, id uuid.UUID) {
