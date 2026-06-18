@@ -49,11 +49,12 @@ type Scanner struct {
 	// watcher's single-file Index path leaves it nil and queries directly.
 	cache *scanCache
 
-	// Remote metadata enrichment. meta defaults to metadata.Noop so the
-	// enrichment path is inert unless a real provider is configured;
-	// metaEnabled gates whether the background enricher runs and items are
-	// enqueued at all (so default behavior makes no network calls).
-	meta        metadata.Provider
+	// Remote metadata enrichment. providers is the ordered chain consulted by
+	// the enricher; it is empty unless real providers are configured, in which
+	// case metaEnabled is true. Each provider fills only the gaps the earlier
+	// ones (and local NFO/locks) left, so a peer Jellyfin server and TMDb can be
+	// combined and the first one configured wins a contested field.
+	providers   []metadata.Provider
 	metaEnabled bool
 	imageCache  string        // dir for downloaded posters; "" disables image caching
 	metaTTL     time.Duration // freshness window for cached remote responses
@@ -202,14 +203,25 @@ func WithProber(p probe.Prober) Option {
 	return func(s *Scanner) { s.prober = p }
 }
 
-// WithMetadataProvider enables background remote-metadata enrichment using p.
-// Passing a real provider (anything other than metadata.Noop) turns on the
-// enricher; without this option the scanner makes no network calls.
-func WithMetadataProvider(p metadata.Provider) Option {
+// WithMetadataProvider enables background remote-metadata enrichment using the
+// given provider chain. Providers are consulted in order and their results are
+// merged (each fills only fields the earlier ones left empty), so a peer
+// Jellyfin server and TMDb can be combined. Any real provider (anything other
+// than metadata.Noop) turns on the enricher; without this option — or with only
+// Noop providers — the scanner makes no network calls.
+func WithMetadataProvider(providers ...metadata.Provider) Option {
 	return func(s *Scanner) {
-		s.meta = p
-		_, noop := p.(metadata.Noop)
-		s.metaEnabled = p != nil && !noop
+		s.providers = nil
+		for _, p := range providers {
+			if p == nil {
+				continue
+			}
+			if _, noop := p.(metadata.Noop); noop {
+				continue
+			}
+			s.providers = append(s.providers, p)
+		}
+		s.metaEnabled = len(s.providers) > 0
 	}
 }
 
@@ -246,7 +258,6 @@ func (s *Scanner) notifyChange() {
 func New(client *ent.Client, opts ...Option) *Scanner {
 	s := &Scanner{
 		client:   client,
-		meta:     metadata.Noop{},
 		metaTTL:  defaultMetaTTL,
 		enrichQ:  make(chan uuid.UUID, 1024),
 		enqueued: map[uuid.UUID]struct{}{},

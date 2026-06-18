@@ -114,3 +114,42 @@ func TestLoadMissingFile(t *testing.T) {
 		t.Fatal("expected error for missing file")
 	}
 }
+
+func TestMetadataRequiresProvider(t *testing.T) {
+	path := writeConfig(t, `
+metadata:
+  enabled: true
+`)
+	if _, err := Load(path); err == nil {
+		t.Fatal("expected error when metadata enabled with no provider")
+	}
+}
+
+func TestMetadataJellyfinProvider(t *testing.T) {
+	path := writeConfig(t, `
+metadata:
+  enabled: true
+  jellyfin:
+    url: http://localhost:8097
+    api_key: secret
+`)
+	c, err := Load(path)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if c.Metadata.Jellyfin == nil || c.Metadata.Jellyfin.URL != "http://localhost:8097" {
+		t.Errorf("jellyfin provider not parsed: %+v", c.Metadata.Jellyfin)
+	}
+}
+
+func TestMetadataJellyfinRequiresFields(t *testing.T) {
+	path := writeConfig(t, `
+metadata:
+  enabled: true
+  jellyfin:
+    url: http://localhost:8097
+`)
+	if _, err := Load(path); err == nil {
+		t.Fatal("expected error when jellyfin block omits api_key")
+	}
+}

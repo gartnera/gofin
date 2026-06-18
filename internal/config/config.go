@@ -17,15 +17,36 @@ type Library struct {
 
 // Metadata configures optional remote metadata fetching. When Enabled is false
 // (the default) gofin makes no outbound network calls and relies solely on local
-// filename/NFO/artwork sources.
+// filename/NFO/artwork sources. One or more providers may be configured; when
+// several are, they form a chain consulted in the order documented on Providers
+// — each fills only the gaps the earlier ones (and local NFO/locks) left.
 type Metadata struct {
 	Enabled bool `yaml:"enabled"`
-	// TMDbToken is a TMDb v4 read-access token (required when Enabled).
+	// TMDbToken is a TMDb v4 read-access token. Set it to enable the TMDb
+	// provider; at least one provider is required when Enabled.
 	TMDbToken string `yaml:"tmdb_token"`
+	// Jellyfin, when set, enables a peer Jellyfin/Emby server as a metadata
+	// provider (for running gofin alongside an existing server).
+	Jellyfin *JellyfinProvider `yaml:"jellyfin"`
 	// CacheDir is where downloaded posters are cached on disk.
 	CacheDir string `yaml:"cache_dir"`
 	// TTLDays is how long a cached remote response is considered fresh.
 	TTLDays int `yaml:"ttl_days"`
+}
+
+// JellyfinProvider configures a peer Jellyfin/Emby server consulted for
+// metadata. Both fields are required when the block is present.
+type JellyfinProvider struct {
+	// URL is the peer server's base address, e.g. http://localhost:8097.
+	URL string `yaml:"url"`
+	// APIKey is an API key issued by the peer (Dashboard → API Keys).
+	APIKey string `yaml:"api_key"`
+}
+
+// Providers reports whether any metadata provider is configured. Used by
+// validation to require at least one when metadata is enabled.
+func (m Metadata) hasProvider() bool {
+	return m.TMDbToken != "" || m.Jellyfin != nil
 }
 
 // Watch tunes the filesystem watcher that keeps the index live. Its defaults
@@ -197,8 +218,16 @@ func (c *Config) validate() error {
 			return fmt.Errorf("library %q: type must be movies, tvshows or music (got %q)", lib.Name, lib.Type)
 		}
 	}
-	if c.Metadata.Enabled && c.Metadata.TMDbToken == "" {
-		return fmt.Errorf("metadata.tmdb_token is required when metadata.enabled is true")
+	if c.Metadata.Enabled && !c.Metadata.hasProvider() {
+		return fmt.Errorf("metadata.enabled requires at least one provider (set metadata.tmdb_token and/or metadata.jellyfin)")
+	}
+	if j := c.Metadata.Jellyfin; j != nil {
+		if j.URL == "" {
+			return fmt.Errorf("metadata.jellyfin.url is required")
+		}
+		if j.APIKey == "" {
+			return fmt.Errorf("metadata.jellyfin.api_key is required")
+		}
 	}
 	return nil
 }

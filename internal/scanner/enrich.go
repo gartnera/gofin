@@ -145,25 +145,47 @@ func (s *Scanner) enrichItem(ctx context.Context, id uuid.UUID) {
 		return
 	}
 
-	var res metadata.Result
-	var lookErr error
+	var kind, key string
 	switch it.Kind {
 	case mediaitem.KindMovie:
-		res, lookErr = s.lookup(ctx, "movie-search", movieKey(it), func() (metadata.Result, error) {
-			return s.meta.MovieSearch(ctx, it.Name, it.ProductionYear)
-		})
+		kind, key = "movie-search", movieKey(it)
 	case mediaitem.KindSeries:
-		res, lookErr = s.lookup(ctx, "series-search", seriesKey(it), func() (metadata.Result, error) {
-			return s.meta.SeriesSearch(ctx, it.Name, it.ProductionYear)
-		})
+		kind, key = "series-search", seriesKey(it)
 	default:
 		s.markSynced(ctx, id)
 		return
 	}
-	if lookErr != nil {
-		if errors.Is(lookErr, metadata.ErrNotFound) {
-			s.markSynced(ctx, id)
+
+	// Consult each provider in order and take the first match: a later provider
+	// is only tried when the earlier one had no result for the item (so a hit on
+	// the peer Jellyfin server short-circuits the TMDb lookup entirely). A
+	// transport error stops the chain and leaves the item unsynced so the next
+	// sweep retries from the top.
+	var res metadata.Result
+	provider := ""
+	found := false
+	for _, p := range s.providers {
+		r, lookErr := s.lookup(ctx, p, kind, key, func() (metadata.Result, error) {
+			if it.Kind == mediaitem.KindMovie {
+				return p.MovieSearch(ctx, it.Name, it.ProductionYear)
+			}
+			return p.SeriesSearch(ctx, it.Name, it.ProductionYear)
+		})
+		if lookErr != nil {
+			if errors.Is(lookErr, metadata.ErrNotFound) {
+				continue
+			}
+			// Transport error: leave the item unsynced and apply nothing, so the
+			// next sweep retries the chain from the top.
+			return
 		}
+		res, provider, found = r, p.Name(), true
+		break
+	}
+	if !found {
+		// Every provider returned a definitive not-found; mark synced so the
+		// item isn't re-swept in vain.
+		s.markSynced(ctx, id)
 		return
 	}
 	// Download the poster (network + disk I/O) here, outside s.mu, so a slow
@@ -171,17 +193,17 @@ func (s *Scanner) enrichItem(ctx context.Context, id uuid.UUID) {
 	// artwork; applyRemote re-checks under the lock before using the path.
 	poster := ""
 	if it.ImagePath == "" {
-		poster = s.cacheImage(ctx, res)
+		poster = s.cacheImage(ctx, provider, res)
 	}
 	s.applyRemote(ctx, id, res, poster)
 }
 
-// lookup resolves a remote result for (kind, key), consulting the persistent
-// MetadataCache first so a title is fetched at most once. A cached miss returns
-// ErrNotFound without a network call; a stale or absent entry triggers fetch and
-// (re)caches the outcome.
-func (s *Scanner) lookup(ctx context.Context, kind, key string, fetch func() (metadata.Result, error)) (metadata.Result, error) {
-	provider := s.meta.Name()
+// lookup resolves a remote result for (provider, kind, key), consulting the
+// persistent MetadataCache first so a title is fetched at most once per
+// provider. A cached miss returns ErrNotFound without a network call; a stale or
+// absent entry triggers fetch and (re)caches the outcome.
+func (s *Scanner) lookup(ctx context.Context, p metadata.Provider, kind, key string, fetch func() (metadata.Result, error)) (metadata.Result, error) {
+	provider := p.Name()
 	row, err := s.client.MetadataCache.Query().
 		Where(metadatacache.Provider(provider), metadatacache.Kind(kind), metadatacache.Key(key)).
 		Only(ctx)
@@ -338,13 +360,15 @@ func (s *Scanner) markSynced(ctx context.Context, id uuid.UUID) {
 }
 
 // cacheImage downloads a poster to the image cache dir and returns its local
-// path, skipping the download if the file already exists. Best-effort: any
-// failure returns "" and the item simply keeps no image.
-func (s *Scanner) cacheImage(ctx context.Context, res metadata.Result) string {
-	if s.imageCache == "" || res.PosterURL == "" {
+// path, skipping the download if the file already exists. provider is the name
+// of the provider that supplied the poster (used for the id and the cache
+// filename). Best-effort: any failure returns "" and the item simply keeps no
+// image.
+func (s *Scanner) cacheImage(ctx context.Context, provider string, res metadata.Result) string {
+	if s.imageCache == "" || res.PosterURL == "" || provider == "" {
 		return ""
 	}
-	id := res.ProviderIDs[s.meta.Name()]
+	id := res.ProviderIDs[provider]
 	if id == "" {
 		return ""
 	}
@@ -352,7 +376,7 @@ func (s *Scanner) cacheImage(ctx context.Context, res metadata.Result) string {
 	if ext == "" {
 		ext = ".jpg"
 	}
-	dest := filepath.Join(s.imageCache, fmt.Sprintf("%s-%s-poster%s", strings.ToLower(s.meta.Name()), id, ext))
+	dest := filepath.Join(s.imageCache, fmt.Sprintf("%s-%s-poster%s", strings.ToLower(provider), id, ext))
 	if _, err := os.Stat(dest); err == nil {
 		return dest
 	}

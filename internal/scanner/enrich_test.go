@@ -23,6 +23,7 @@ import (
 // the provider-id key, cache rows and poster filenames match a real run.
 type fakeProvider struct {
 	mu        sync.Mutex
+	name      string // provider name; defaults to "Tmdb" when empty
 	movie     int
 	series    int
 	poster    string            // PosterURL returned for movies
@@ -31,7 +32,12 @@ type fakeProvider struct {
 	titles    map[string]string // queried name -> official title to return
 }
 
-func (f *fakeProvider) Name() string { return "Tmdb" }
+func (f *fakeProvider) Name() string {
+	if f.name != "" {
+		return f.name
+	}
+	return "Tmdb"
+}
 
 func (f *fakeProvider) counts() (int, int) {
 	f.mu.Lock()
@@ -50,7 +56,7 @@ func (f *fakeProvider) MovieSearch(_ context.Context, title string, _ *int32) (m
 		return metadata.Result{}, metadata.ErrNotFound
 	}
 	return metadata.Result{
-		ProviderIDs: metadata.ProviderIDs{"Tmdb": "m-" + title},
+		ProviderIDs: metadata.ProviderIDs{f.Name(): "m-" + title},
 		Title:       f.titles[title],
 		Overview:    "Remote overview of " + title,
 		Genres:      []string{"Drama"},
@@ -67,7 +73,7 @@ func (f *fakeProvider) SeriesSearch(_ context.Context, name string, _ *int32) (m
 		return metadata.Result{}, metadata.ErrNotFound
 	}
 	return metadata.Result{
-		ProviderIDs: metadata.ProviderIDs{"Tmdb": "s-" + name},
+		ProviderIDs: metadata.ProviderIDs{f.Name(): "s-" + name},
 		Title:       f.titles[name],
 		Overview:    "Remote overview of " + name,
 		Genres:      []string{"Sci-Fi"},
@@ -438,6 +444,117 @@ func TestEnrichTransportErrorIsRetryable(t *testing.T) {
 	sc.drainEnrich(ctx)
 	if m, _ := prov.counts(); m != 2 {
 		t.Errorf("MovieSearch calls = %d, want 2 (retried after transport error)", m)
+	}
+}
+
+// staticProvider returns a fixed Result for every search, counting calls. It
+// lets a test exercise the multi-provider merge with precise control over which
+// fields each provider supplies.
+type staticProvider struct {
+	name  string
+	res   metadata.Result
+	err   error
+	calls int
+}
+
+func (p *staticProvider) Name() string { return p.name }
+func (p *staticProvider) MovieSearch(context.Context, string, *int32) (metadata.Result, error) {
+	p.calls++
+	return p.res, p.err
+}
+func (p *staticProvider) SeriesSearch(context.Context, string, *int32) (metadata.Result, error) {
+	p.calls++
+	return p.res, p.err
+}
+
+// TestEnrichFirstMatchWins checks that a match on the first provider in the
+// chain (the peer Jellyfin server) short-circuits the rest — the later TMDb
+// lookup is never made.
+func TestEnrichFirstMatchWins(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "movies", "Inception (2010).mp4"))
+
+	ctx := context.Background()
+	client, err := db.OpenMemory(ctx, t.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	peer := &staticProvider{name: "Jellyfin", res: metadata.Result{
+		ProviderIDs: metadata.ProviderIDs{"Jellyfin": "peer-1", "Imdb": "tt1375666"},
+		Overview:    "Overview from peer",
+		Genres:      []string{"Action"},
+	}}
+	tmdb := &staticProvider{name: "Tmdb", res: metadata.Result{
+		ProviderIDs: metadata.ProviderIDs{"Tmdb": "27205"},
+		Overview:    "Overview from tmdb",
+	}}
+
+	sc := New(client,
+		WithProber(probe.Noop{}),
+		WithMetadataProvider(peer, tmdb),
+		WithImageCacheDir(filepath.Join(root, "cache")),
+		WithMetadataTTL(time.Hour),
+	)
+	lib, _ := sc.EnsureLibrary(ctx, "Movies", "movies", filepath.Join(root, "movies"))
+	if err := sc.ScanLibrary(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	sc.drainEnrich(ctx)
+
+	m := movieByName(t, client, "Inception")
+	if m.Overview != "Overview from peer" {
+		t.Errorf("Overview = %q, want the peer's value", m.Overview)
+	}
+	if m.ProviderIds["Tmdb"] != "" {
+		t.Errorf("ProviderIds has a Tmdb id %q; TMDb should not have been consulted", m.ProviderIds["Tmdb"])
+	}
+	if peer.calls != 1 {
+		t.Errorf("peer calls = %d, want 1", peer.calls)
+	}
+	if tmdb.calls != 0 {
+		t.Errorf("tmdb calls = %d, want 0 (a peer match short-circuits the chain)", tmdb.calls)
+	}
+}
+
+// TestEnrichFallsThroughOnNotFound checks the chain advances to the next
+// provider when an earlier one has no match.
+func TestEnrichFallsThroughOnNotFound(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "movies", "Inception (2010).mp4"))
+
+	ctx := context.Background()
+	client, err := db.OpenMemory(ctx, t.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	peer := &staticProvider{name: "Jellyfin", err: metadata.ErrNotFound}
+	tmdb := &staticProvider{name: "Tmdb", res: metadata.Result{
+		ProviderIDs: metadata.ProviderIDs{"Tmdb": "27205"},
+		Overview:    "Overview from tmdb",
+	}}
+
+	sc := New(client,
+		WithProber(probe.Noop{}),
+		WithMetadataProvider(peer, tmdb),
+		WithImageCacheDir(filepath.Join(root, "cache")),
+		WithMetadataTTL(time.Hour),
+	)
+	lib, _ := sc.EnsureLibrary(ctx, "Movies", "movies", filepath.Join(root, "movies"))
+	if err := sc.ScanLibrary(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	sc.drainEnrich(ctx)
+
+	m := movieByName(t, client, "Inception")
+	if m.Overview != "Overview from tmdb" {
+		t.Errorf("Overview = %q, want TMDb's value after the peer missed", m.Overview)
+	}
+	if peer.calls != 1 || tmdb.calls != 1 {
+		t.Errorf("provider calls: peer=%d tmdb=%d, want 1 each", peer.calls, tmdb.calls)
 	}
 }
 
